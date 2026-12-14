@@ -61,7 +61,12 @@ browserJourney(
         ),
       ).toEqual([]);
 
-      // 2. The site's "Get started" leads here.
+      // Try Send before signing in. No tenant credentials or sends.
+      yield* page.navigate(hosted.webUrl + "/start");
+      yield* page.activate("button", "Open sandbox");
+      yield* page.activate("button", "Publish invoice.paid");
+      yield* page.says("Subscriber received invoice.paid");
+      // The hosted test stack admits individual addresses by invitation.
       yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
       yield* page.says("Create your account");
       yield* submit(page, { name: "Mara", email, password: Owner.password });
@@ -79,6 +84,15 @@ browserJourney(
         address,
       )?.[1];
       expect(environment).toBeDefined();
+      yield* page.says("Review invoice.paid subscriber");
+      yield* page.activate("button", "Keep this URL");
+      yield* page.says("Your URL is now permanent");
+      yield* page.activate("link", "Review invoice.paid subscriber");
+      yield* page.shows("[data-slot=sending-form]");
+      expect(yield* page.inputValue("input[name=recipient]")).toBe("Acme");
+      expect(yield* page.inputValue("input[name=type]")).toBe("invoice.paid");
+      expect(yield* page.inputValue("input[name=url]")).toBe("");
+      yield* page.navigate(hosted.webUrl + address);
       const capture = yield* page.shows("[data-slot=capture-url]");
       expect(capture.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
       expect(capture.endsWith("/inbox")).toBe(true);

@@ -2254,6 +2254,20 @@ test(
           "x-environment-id": id,
         },
       });
+    const sandbox = () =>
+      api.get(webUrl + "/inbox/sandbox", { headers: { cookie: reader } });
+    const trial = yield* sandbox();
+    const page = yield* trial.text;
+    expect(page.includes("Send signed event")).toBe(true);
+    expect(page.includes("private test")).toBe(false);
+    expect(page.includes(reader.split("=")[1] ?? "")).toBe(false);
+    expect(trial.headers["x-robots-tag"]).toBe("noindex");
+    expect(trial.headers["cache-control"]).toContain("no-store");
+    expect(
+      (yield* api.post(webUrl + "/inbox/sandbox/run", {
+        headers: { cookie: reader, origin: "https://example.invalid" },
+      })).status,
+    ).toBe(403);
     const both = session + "; " + reader;
     expect((yield* claim(reader)).status).toBe(401);
     expect((yield* claim(session)).status).toBe(404);
@@ -2263,6 +2277,9 @@ test(
       (yield* claim(both, webUrl, environmentId, "a".repeat(43))).status,
     ).toBe(409);
     expect((yield* claim(both)).status).toBe(204);
+    expect((yield* (yield* sandbox()).text).includes("Send signed event")).toBe(
+      false,
+    );
     // Retrying the same claim after a lost response is safe.
     expect((yield* claim(both)).status).toBe(204);
     expect(

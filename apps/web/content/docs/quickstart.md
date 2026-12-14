@@ -3,6 +3,14 @@ title: Quickstart
 description: Connect a provider and confirm that a signed event reaches your app.
 ---
 
+## Try a webhook in your browser
+
+Choose **Open sandbox** in [Get started](/start). Send a signed event, restore Billing and replay twice. You should see two successful Billing attempts and one access grant. Try **Tamper with body** to see verification stop a request before delivery, or publish an invoice to an example subscriber.
+
+Your one-hour sandbox allows 25 incoming examples, 25 publications or replays combined and 100 changes in total. Reset keeps these counts. The example apps run internally with manual replays. They never receive your inbox contents.
+
+Open **Inbox** to receive up to 20 real test requests. Sign in from the same browser and choose **Keep this URL** in Activity before expiry to use the address in production. Only future traffic moves. Configure real forwarding in the workspace. If you published an example, choose **Review invoice.paid subscriber** to edit the recipient and topic, enter your endpoint and confirm future deliveries. Nothing is sent on signup.
+
 ## Try a signed event locally
 
 With Node.js 22.18 or later, run this without an account or a server.

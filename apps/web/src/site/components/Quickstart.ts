@@ -26,6 +26,29 @@ export const Quickstart = <M>(h: Html.H<M>, links: Links, compact = false) => [
         PageTitle(h).children(gettingStarted.title),
         Lede(h).children(gettingStarted.description),
       ),
+  h.form
+    .attrs({ action: "/inbox/sandbox", method: "post" })
+    .class(
+      cn(
+        "mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4",
+      ),
+    )
+    .children(
+      h.div
+        .class(cn("min-w-0 flex-1 basis-56"))
+        .children(
+          h.p
+            .class(cn("font-medium"))
+            .children("Try Durablehooks without an account"),
+          h.p
+            .class(cn("text-sm text-muted-foreground"))
+            .children("Send a signed event and recover a failed delivery."),
+        ),
+      h.button
+        .attr("type", "submit")
+        .class(buttonVariants())
+        .children("Open sandbox", ShortArrow(h)),
+    ),
   h.div.class(cn("grid gap-4 max-sm:gap-3 sm:grid-cols-2")).children(
     gettingStarted.paths.map((path) => {
       const receive = path.primary.link === "inbox";

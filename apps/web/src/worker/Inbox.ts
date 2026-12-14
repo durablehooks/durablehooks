@@ -1,5 +1,7 @@
 /** A private, uncached page. Exchange the path-scoped browser cookie for
  * a bearer token only on the internal binding. Only a claim also requires the signed-in session. */
+import * as Trial from "@durablehooks/api/Sandbox";
+import { SandboxPage } from "../site/pages/SandboxPage.ts";
 import * as Guest from "@durablehooks/api/GuestInbox";
 import { HtmlServer } from "@effect/ui/html";
 import { Effect, Option, Schema } from "effect";
@@ -22,8 +24,13 @@ const headers = {
   "x-robots-tag": "noindex",
 };
 const cookie = "dh-guest-inbox";
-const redirect = () =>
-  HttpServerResponse.redirect("/inbox", { status: 303, headers });
+export const sandboxPath = "/inbox/sandbox";
+export const runPath = sandboxPath + "/run";
+const submitted = Schema.Struct({
+  address: Guest.Address,
+  action: Trial.Action,
+  revision: Schema.NumberFromString,
+});
 
 export const respond = Effect.fn("Inbox.respond")(
   function* (
@@ -52,7 +59,9 @@ export const respond = Effect.fn("Inbox.respond")(
         Effect.map((html) =>
           HttpServerResponse.text(html, {
             status,
-            headers,
+            headers: inbox
+              ? headers
+              : { ...headers, "referrer-policy": "same-origin" },
             contentType: "text/html; charset=utf-8",
           }),
         ),
@@ -69,8 +78,20 @@ export const respond = Effect.fn("Inbox.respond")(
     const key = Schema.decodeUnknownOption(Guest.Reader)(
       request.cookies[cookie],
     );
+    const running =
+      Option.isSome(address) && address.value.pathname === runPath;
+    const sandbox =
+      running ||
+      (Option.isSome(address) && address.value.pathname === sandboxPath);
+    const redirect = () =>
+      HttpServerResponse.redirect(sandbox ? sandboxPath : "/inbox", {
+        status: 303,
+        headers,
+      });
     const claim =
       Option.isSome(address) && address.value.pathname === Guest.offer;
+    if (running && (request.method !== "POST" || Option.isNone(key)))
+      return redirect();
     if (claim && Option.isNone(key))
       return HttpServerResponse.empty({ status: 404, headers });
     const unavailable = () =>
@@ -113,17 +134,104 @@ export const respond = Effect.fn("Inbox.respond")(
         ),
       );
       if (response.status === 200) {
-        if (!claim && request.method === "POST") return redirect();
+        if (!claim && !running && request.method === "POST") return redirect();
         const inbox = yield* Schema.decodeUnknownEffect(Guest.Inbox)(
           yield* response.json,
         );
+        if (sandbox) {
+          const digest = Schema.decodeUnknownOption(Guest.Address)(
+            inbox.url.split("/").at(-1),
+          );
+          if (Option.isNone(digest)) return yield* unavailable();
+          const call = (action: Trial.Action, revision: number) =>
+            api.execute(
+              HttpClientRequest.post(Trial.path).pipe(
+                HttpClientRequest.bearerToken(key.value),
+                HttpClientRequest.setHeaders({
+                  "x-sandbox-action": action,
+                  "x-sandbox-revision": String(revision),
+                }),
+              ),
+            );
+          let problem = "";
+          if (running) {
+            const input = yield* HttpServerRequest.schemaBodyUrlParams(
+              submitted,
+            ).pipe(Effect.option);
+            if (Option.isNone(input) || input.value.address !== digest.value)
+              return HttpServerResponse.empty({ status: 409, headers });
+            const done = yield* call(input.value.action, input.value.revision);
+            if (done.status === 200) return redirect();
+            if (done.status === 404) return redirect();
+            problem =
+              done.status === 429
+                ? "Sandbox limit reached. Keep your URL to continue in a workspace."
+                : done.status === 409
+                  ? "The sandbox changed in another tab. Check the latest activity."
+                  : "Couldn’t confirm the action. Check activity before retrying.";
+          }
+          const result = yield* call("status", 0);
+          if (result.status !== 200) return yield* unavailable();
+          const state = yield* Schema.decodeUnknownEffect(Trial.State)(
+            yield* result.json,
+          );
+          const html = yield* HtmlServer.renderToHtml(
+            SandboxPage,
+            {
+              state,
+              url: inbox.url,
+              count: inbox.requests.length,
+              address: digest.value,
+              signUpOpen,
+              problem,
+            },
+            { budget: 0, static: true },
+          ).pipe(
+            Effect.flatMap(
+              finished(
+                "sandbox",
+                '<script defer src="/assets/inbox.js"></script>',
+              ),
+            ),
+          );
+          // Native same-origin form POSTs need an Origin. no-referrer
+          // makes browsers send "null", which the origin check refuses.
+          return HttpServerResponse.text(html, {
+            headers: { ...headers, "referrer-policy": "same-origin" },
+            contentType: "text/html; charset=utf-8",
+          });
+        }
         if (claim) {
           const digest = Schema.decodeUnknownOption(Guest.Address)(
             inbox.url.split("/").at(-1),
           );
           if (Option.isNone(digest)) return yield* unavailable();
+          // Only the fixed example topic crosses into setup. Claim must
+          // remain available even if the optional exercise cannot be read.
+          const sendDraft = yield* api
+            .execute(
+              HttpClientRequest.post(Trial.path).pipe(
+                HttpClientRequest.bearerToken(key.value),
+                HttpClientRequest.setHeaders({
+                  "x-sandbox-action": "status",
+                  "x-sandbox-revision": "0",
+                }),
+              ),
+            )
+            .pipe(
+              Effect.flatMap((r) => r.json),
+              Effect.flatMap(Schema.decodeUnknownEffect(Trial.State)),
+              Effect.map((state) =>
+                state.attempts.some((a) => a.app === "Subscriber"),
+              ),
+              Effect.orElseSucceed(() => false),
+            );
           return yield* HttpServerResponse.json(
-            { url: inbox.url, address: digest.value },
+            {
+              url: inbox.url,
+              address: digest.value,
+              ...(sendDraft ? { sendDraft } : {}),
+            },
             { headers },
           );
         }
@@ -135,7 +243,10 @@ export const respond = Effect.fn("Inbox.respond")(
       }
       if (response.status !== 404) return yield* unavailable();
     }
+    if (running) return redirect();
     if (claim) return HttpServerResponse.empty({ status: 404, headers });
+    if (sandbox && request.method === "GET")
+      return HttpServerResponse.redirect("/start", { status: 303, headers });
     if (request.method === "GET") {
       if (request.headers["accept"] === "application/json")
         return HttpServerResponse.empty({ status: 404, headers });

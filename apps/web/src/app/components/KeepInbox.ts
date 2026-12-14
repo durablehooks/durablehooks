@@ -9,6 +9,8 @@ import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
+import { AppRoute, href } from "../routes.ts";
+import { TextLink } from "#ui/link";
 import { Button } from "#ui/button";
 
 class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
@@ -115,37 +117,45 @@ export const KeepInboxNoDeps = Html.component({
         ),
       )
       .children(
-        h.div
-          .class(cn("min-w-0 flex-1 basis-64 space-y-1"))
-          .children(
-            h.p
-              .class(cn("font-medium"))
-              .children(
-                model.source
-                  ? "Your URL is now permanent"
-                  : "Keep your test URL in " + h.props.environment + "?",
+        h.div.class(cn("min-w-0 flex-1 basis-64 space-y-1")).children(
+          h.p
+            .class(cn("font-medium"))
+            .children(
+              model.source
+                ? "Your URL is now permanent"
+                : "Keep your test URL in " + h.props.environment + "?",
+            ),
+          AsyncResult.isSuccess(inbox) &&
+            inbox.value &&
+            h.code
+              .class(cn("select-all text-xs break-all"))
+              .children(inbox.value.url),
+          h.p
+            .class(cn("text-muted-foreground"))
+            .children(
+              model.source
+                ? "New webhooks appear here under " +
+                    model.source +
+                    ". Your sender needs no changes."
+                : "New requests will be stored in this environment and count toward usage. Test history stays private and expires as scheduled.",
+            ),
+          AsyncResult.isSuccess(inbox) &&
+            inbox.value?.sendDraft &&
+            TextLink(h, {
+              href: href(
+                AppRoute.Connections({
+                  params: { environmentId: h.props.environmentId },
+                  search: { section: "subscribers", draft: "invoice.paid" },
+                }),
               ),
-            AsyncResult.isSuccess(inbox) &&
-              inbox.value &&
-              h.code
-                .class(cn("select-all text-xs break-all"))
-                .children(inbox.value.url),
+            }).children("Review invoice.paid subscriber"),
+          model.failed &&
             h.p
-              .class(cn("text-muted-foreground"))
+              .attr("role", "alert")
               .children(
-                model.source
-                  ? "New webhooks appear here under " +
-                      model.source +
-                      ". Your sender needs no changes."
-                  : "New requests will be stored in this environment and count toward usage. Test history stays private and expires as scheduled.",
+                "Couldn’t keep this URL. Check your inbox and try again before it expires.",
               ),
-            model.failed &&
-              h.p
-                .attr("role", "alert")
-                .children(
-                  "Couldn’t keep this URL. Check your inbox and try again before it expires.",
-                ),
-          ),
+        ),
         Button(h, {
           variant: "ghost",
           size: "sm",

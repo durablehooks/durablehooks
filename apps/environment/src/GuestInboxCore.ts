@@ -42,6 +42,12 @@ export const make = (
       return state.expires > (yield* Clock.currentTimeMillis) ? state : null;
     });
     return {
+      activeUntil: () =>
+        serial(
+          Effect.gen(function* () {
+            return (yield* target) ? null : ((yield* active)?.expires ?? null);
+          }),
+        ),
       target: () => serial(target),
       claim: (environmentId: EnvironmentId) =>
         serial(

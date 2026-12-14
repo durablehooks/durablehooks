@@ -23,6 +23,7 @@ it.effect(
       expect(yield* box.capture("text/plain", "ignored")).toBe(404);
       const deadline = (yield* Clock.currentTimeMillis) + 3600000;
       expect(yield* box.create()).toBe(deadline);
+      expect(yield* box.activeUntil()).toBe(deadline);
       expect(ports.alarm()).toBe(deadline);
       yield* TestClock.adjust("59 minutes");
       expect(yield* box.capture("text/plain", "kept")).toBe(200);
@@ -32,6 +33,7 @@ it.effect(
       const resumed = yield* wake;
       expect((yield* resumed.inspect())?.requests[0]?.body).toBe("kept");
       yield* TestClock.adjust("1 minute");
+      expect(yield* resumed.activeUntil()).toBeNull();
       expect(yield* resumed.inspect()).toBeNull();
       expect(yield* resumed.capture("text/plain", "late")).toBe(404);
       ports.spendAlarm();
@@ -66,6 +68,7 @@ it.effect(
       expect(winners.filter(Boolean)).toHaveLength(1);
       const winner = winners[0] ? first : second;
       expect(yield* guest.claim(winner)).toBe(true);
+      expect(yield* guest.activeUntil()).toBeNull();
       expect(yield* guest.inspect()).toBeNull();
       expect(yield* guest.capture("text/plain", "racing")).toBe(503);
       yield* TestClock.adjust("1 hour");

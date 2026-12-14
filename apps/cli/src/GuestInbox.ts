@@ -9,7 +9,7 @@ import { problem } from "./CommandResult.ts";
 import { createHash } from "node:crypto";
 import { dh, show, target, environmentOf } from "./Dh.ts";
 
-const request = Effect.fn("GuestInbox.request")(function* (
+export const request = Effect.fn("GuestInbox.request")(function* (
   req: HttpClientRequest.HttpClientRequest,
 ) {
   const http = yield* HttpClient.HttpClient;
@@ -38,7 +38,9 @@ const read = Effect.fn("GuestInbox.read")(function* (url: string) {
   );
 });
 
-const create = Effect.fn("GuestInbox.create")(function* (url: string) {
+export const provision = Effect.fn("GuestInbox.provision")(function* (
+  url: string,
+) {
   yield* Console.error("Creating a temporary inbox on " + url);
   const response = yield* request(
     HttpClientRequest.post(url + Guest.path).pipe(
@@ -51,9 +53,12 @@ const create = Effect.fn("GuestInbox.create")(function* (url: string) {
     );
   if (response.status !== 201)
     return yield* problem("Could not create a temporary inbox on this API.");
-  const { reader, ...inbox } = yield* Schema.decodeUnknownEffect(Guest.Created)(
+  return yield* Schema.decodeUnknownEffect(Guest.Created)(
     yield* response.json,
   ).pipe(Effect.mapError(() => problem("Invalid inbox response.")));
+});
+const create = Effect.fn("GuestInbox.create")(function* (url: string) {
+  const { reader, ...inbox } = yield* provision(url);
   yield* Credentials.modify((stored) => ({
     ...stored,
     inboxes: { ...stored.inboxes, [url]: reader },

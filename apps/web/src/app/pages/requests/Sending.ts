@@ -137,6 +137,7 @@ export const SendingNoDeps = Html.component({
     environment: Schema.String,
     pushed: Schema.Boolean,
     manage: Schema.Boolean,
+    draft: Schema.optional(Schema.Literal("invoice.paid")),
     subscribers: Schema.Array(
       Schema.Struct({
         name: Schema.String,
@@ -156,11 +157,11 @@ export const SendingNoDeps = Html.component({
   message: SendingMessage,
   restore: false,
 }).make({
-  init: () => ({
+  init: ($) => ({
     recipient: "",
     topic: "",
     generated: "",
-    mode: "closed",
+    mode: $.props.draft ? "subscribe" : "closed",
     error: null,
     notice: null,
     request: null,
@@ -412,13 +413,23 @@ export const SendingNoDeps = Html.component({
                   ),
                 ]
               : [
-                  input("recipient", "Name", "Acme"),
+                  input(
+                    "recipient",
+                    "Name",
+                    "Acme",
+                    h.props.draft ? "Acme" : "",
+                  ),
                   input(
                     "url",
                     "Endpoint URL",
                     "https://customer.example.com/events",
                   ),
-                  input("type", "Events", "invoice.paid, invoice.refunded"),
+                  input(
+                    "type",
+                    "Events",
+                    "invoice.paid, invoice.refunded",
+                    h.props.draft,
+                  ),
                   h.datalist
                     .attr("id", "subscriber-topics")
                     .children(

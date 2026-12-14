@@ -7,6 +7,7 @@ import type { Effect } from "effect";
 import { jurisdiction } from "./Jurisdiction.ts";
 
 export interface GuestRpc {
+  readonly activeUntil: () => Effect.Effect<number | null>;
   readonly target: () => Effect.Effect<EnvironmentId | null>;
   readonly claim: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
   readonly create: () => Effect.Effect<number>;

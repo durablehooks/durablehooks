@@ -196,6 +196,7 @@ export const AppRoute = Route.union({
       section: Schema.optional(
         Schema.Literals(["sources", "destinations", "subscribers", "routes"]),
       ),
+      draft: Schema.optional(Schema.Literal("invoice.paid")),
       approval: Schema.optional(Schema.Literal("cancelled")),
       q: Schema.optional(Schema.String),
     },

@@ -953,6 +953,7 @@ describe("dh --help", () => {
       "apply",
       "routing",
       "inbox",
+      "sandbox",
       "login",
       "use",
       "logout",

@@ -74,6 +74,7 @@ import { login } from "./commands/Login.ts";
 import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
 import { init } from "./commands/Init.ts";
+import { sandbox } from "./commands/Sandbox.ts";
 import { inbox } from "./commands/Inbox.ts";
 import { doctor } from "./commands/Doctor.ts";
 import { apply, routing } from "./commands/Routing.ts";
@@ -147,6 +148,7 @@ dh.pipe(
     apply,
     routing,
     inbox,
+    sandbox,
     login,
     use,
     logout,

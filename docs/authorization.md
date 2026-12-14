@@ -31,6 +31,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   the expiry alarm removes the original test data and future POSTs use
   normal ingest under a distinct source. Deleting the environment leaves
   the address unusable, even if its slug is reused.
+- **Sandbox.** `POST /v1/guest-inbox/sandbox` accepts the unclaimed reader as
+  bearer and a fixed action and revision. The browser submits same-origin
+  forms below `/inbox/sandbox` with the displayed address and revision.
+  The API checks the reader on every call. Its digest selects a separate EU
+  Sandbox object. Each object has its own database and only internal example
+  responses. No tenant namespace, public destination, custom input, queue,
+  billing, socket, alert or notice is available. Reset cannot renew time or
+  quota. The claim preview may offer the fixed example subscriber draft,
+  with no URL, credentials or publication. Claim ends new access. The original deadline deletes the examples.
 - **The API.** Every endpoint in the tenant contract but one is behind the `Authentication`
   middleware in `packages/api`, which gives the handler a `Principal`:
   `Anyone` (sign-in

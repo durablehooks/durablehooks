@@ -260,7 +260,12 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
             yield* count("page requests");
           return response;
         });
-        if (url.pathname === "/inbox" || url.pathname === "/inbox/claim")
+        if (
+          url.pathname === "/inbox" ||
+          url.pathname === "/inbox/claim" ||
+          url.pathname === Inbox.sandboxPath ||
+          url.pathname === Inbox.runPath
+        )
           return yield* Inbox.respond(
             request,
             publicApi,

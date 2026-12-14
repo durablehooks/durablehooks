@@ -12,7 +12,11 @@ export const Reader = opaque.pipe(Schema.brand("GuestReader"));
 export const Address = opaque.pipe(Schema.brand("GuestAddress"));
 export const claimPath = `${path}/claim` as const;
 export const offer = "/inbox/claim";
-export const Offer = Schema.Struct({ url: Schema.String, address: Address });
+export const Offer = Schema.Struct({
+  url: Schema.String,
+  address: Address,
+  sendDraft: Schema.optionalKey(Schema.Boolean),
+});
 export const Claim = Schema.Struct({
   reader: Reader,
   address: Address,

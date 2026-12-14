@@ -1355,8 +1355,9 @@ export const ConnectionsPageNoDeps = Html.component({
             return [
               head(applied),
               Sending(h, {
-                key: environmentId,
+                key: environmentId + (route.search.draft ?? ""),
                 props: {
+                  draft: route.search.draft,
                   manage: true,
                   environmentId,
                   environment: h.props.environment ?? environmentId,

@@ -13,6 +13,8 @@ import { Effect, Layer } from "effect";
 import { HttpServerResponse } from "effect/http";
 import { Environment } from "./Environment.ts";
 import { GuestInbox } from "./GuestInbox.ts";
+import { Sandbox } from "./Sandbox.ts";
+import SandboxLive from "./SandboxLive.ts";
 import GuestInboxLive from "./GuestInboxLive.ts";
 import EnvironmentLive from "./EnvironmentLive.ts";
 
@@ -21,7 +23,7 @@ export class EnvironmentHost extends Cloudflare.Worker<
   // Alchemy's own spelling for "no bindings of its own".
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
   {},
-  Environment | GuestInbox
+  Environment | GuestInbox | Sandbox
 >()("EnvironmentHost") {}
 
 export default EnvironmentHost.make(
@@ -31,13 +33,17 @@ export default EnvironmentHost.make(
   Effect.gen(function* () {
     yield* Environment;
     yield* GuestInbox;
+    yield* Sandbox;
 
     return {
       fetch: Effect.succeed(HttpServerResponse.empty({ status: 404 })),
     };
   }).pipe(
     Effect.provide(
-      Layer.merge(
+      Layer.mergeAll(
+        SandboxLive.pipe(
+          Layer.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+        ),
         GuestInboxLive,
         EnvironmentLive.pipe(
           Layer.provide(Cloudflare.Workers.FetchBinding),

@@ -1,5 +1,7 @@
 /** The reader token never enters the directory or object. Its digest is the
  * write address. Knowing that address grants no read or renewal authority. */
+import * as Trial from "@durablehooks/api/Sandbox";
+import type { SandboxRpc } from "@durablehooks/environment/Sandbox";
 import { Access } from "@durablehooks/tenancy/application/Access";
 import * as Principals from "./Principals.ts";
 import {
@@ -34,6 +36,7 @@ export const layer = (
   origin: Option.Option<string>,
   principals: Principals.Options,
   web: Option.Option<string>,
+  sandbox: (id: string) => SandboxRpc,
 ) => {
   const urlOf = (address: string) =>
     Option.getOrElse(origin, () => "") + "/try/" + address;
@@ -42,6 +45,39 @@ export const layer = (
       const limits = yield* ClientLimits;
       const principal = yield* Principals.make(principals);
       const access = yield* Access;
+      yield* router.add(
+        "POST",
+        Trial.path,
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const reader = Option.flatMap(
+            bearerToken(request.headers["authorization"]),
+            Schema.decodeUnknownOption(Reader),
+          );
+          if (Option.isNone(reader)) return empty(404);
+          const action = Schema.decodeUnknownOption(Trial.Action)(
+            request.headers["x-sandbox-action"],
+          );
+          const revision = Schema.decodeUnknownOption(Schema.NumberFromString)(
+            request.headers["x-sandbox-revision"],
+          );
+          if (Option.isNone(action) || Option.isNone(revision))
+            return empty(400);
+          const id = yield* addressOf(reader.value);
+          const expires = yield* lookup(id).activeUntil();
+          if (expires === null) return empty(404);
+          const result = yield* sandbox(id).run(
+            expires,
+            action.value,
+            revision.value,
+          );
+          if (typeof result === "number") return empty(result);
+          return yield* HttpServerResponse.json(
+            { ...result, next: Trial.next(result) },
+            { headers },
+          );
+        }).pipe(Effect.catch(() => Effect.succeed(empty(503)))),
+      );
       yield* router.add(
         "POST",
         claimPath,

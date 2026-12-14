@@ -5,6 +5,18 @@ description: Give a coding agent a local webhook task and check what it actually
 
 Open your project in your coding agent. Start with a test database and disable real email, payments and other external actions.
 
+## Reproduce a failure before editing code
+
+In [Get started](/start), choose **Open sandbox**. Run a signed subscription event, bring Billing online and replay only its delivery. Replay again and compare the delivery IDs and access grants. **Copy agent prompt** gives your agent the relevant exercise without copying your inbox URL or any webhook data.
+
+If `dh sandbox --help` lists the command, the agent can run a fresh hosted example without signing in. Older CLIs can use `dh demo --json` locally.
+
+```bash
+dh sandbox check --json
+```
+
+Choose `duplicates`, `signature`, `recovery` or `send` in place of `check` to isolate one problem. Check the exit status and `ok`, then compare `attempts`, `held` and `grants`. These results describe the example apps. Test your own handler separately.
+
 ## Give the agent a task
 
 ```text [Agent prompt]

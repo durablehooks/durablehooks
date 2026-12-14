@@ -306,3 +306,22 @@ journey(
     expect(denied.stdout).toBe("");
   }),
 );
+
+journey(
+  "an agent can run sandbox checks without changing its private inbox",
+  Effect.gen(function* () {
+    const local = yield* OpenStack;
+    const dh = yield* Dh.make({ local });
+    const before = yield* dh.run("init", "receive");
+    expect(before.code).toBe(0);
+    const report = yield* dh.run("sandbox", "check", "--json");
+    expect(report.code, report.stderr).toBe(0);
+    expect(report.stdout).toContain('"ok": true');
+    expect(report.stdout).toContain("Duplicate ignored");
+    expect(report.stdout).not.toContain("/try/");
+    expect(report.stdout).not.toContain("whsec_");
+    expect((yield* dh.run("init", "receive")).stdout === before.stdout).toBe(
+      true,
+    );
+  }),
+);
