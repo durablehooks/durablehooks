@@ -40,6 +40,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
 import * as RelaySocket from "./RelaySocket.ts";
+import * as Budget from "./Budget.ts";
 import * as Stack from "./Stack.ts";
 
 const password = "correct horse battery staple";
@@ -49,7 +50,9 @@ const operatorEmail = "operator@admin-environments.example.test";
 // lane's list, and everyone else in this file is let in by an operator. The
 // lane's other files share the stack, so what this file reads of the
 // directory, the log and usage is its own.
-const { test, stack } = Stack.make({ operators: [operatorEmail] });
+const { test, stack, operatorSession } = Stack.make({
+  operators: [operatorEmail],
+});
 const timeout = { timeout: 180_000 };
 
 /** The paths the destination server was sent, in order. */
@@ -147,15 +150,16 @@ const SignedIn = Schema.Struct({
   user: Schema.Struct({ id: Schema.String }),
 });
 
-/** The operator, signed in on the admin origin: its cookie. */
-const operatorCookie = Effect.gen(function* () {
-  const { adminUrl } = yield* stack;
-  yield* signUp(operatorEmail);
-  yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
-  const signedIn = yield* signIn(adminUrl, operatorEmail);
-  expect(signedIn.status).toBe(200);
-  return signedIn.cookie;
-});
+const operatorCookie = operatorSession(
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    expect((yield* signUp(operatorEmail)).status).toBe(200);
+    yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
+    const signedIn = yield* signIn(adminUrl, operatorEmail);
+    expect(signedIn.status).toBe(200);
+    return signedIn.cookie;
+  }),
+);
 
 /**
  * A tenant an operator let in, with a workspace and an environment whose
@@ -173,6 +177,7 @@ const tenantEnvironment = (name: string) =>
     // With mail off, sign-up already opens the tenant's session.
     const created = yield* signUp(email);
     expect(created.status).toBe(200);
+    Budget.mark("signed up");
     const { token } = yield* Schema.decodeUnknownEffect(SignedIn)(
       json(created),
     );
@@ -185,10 +190,12 @@ const tenantEnvironment = (name: string) =>
     const workspace = yield* api.workspaces.create({
       payload: { name: `${name} Ltd` },
     });
+    Budget.mark("workspace");
     const environment = yield* api.environments.create({
       params: { workspaceId: workspace.id },
       payload: { name: "production" },
     });
+    Budget.mark("environment");
     const routing = Schema.decodeUnknownSync(RoutingDefinition)({
       destinations: {
         app: { url: "http://localhost:3000/webhooks", via: "listen" },
@@ -346,6 +353,7 @@ test(
         )!,
       ),
     );
+    Budget.mark("dispatched");
     /** What the destination was sent of this environment's. */
     const audits = () => received.filter((sent) => sent === "/suspended");
     const sentBefore = audits().length;
@@ -412,6 +420,7 @@ test(
     const resumed = yield* admin(cookie, `${path}/resume`, {
       reason: "destination fixed",
     });
+    Budget.mark("resumed");
     const nudged: Down = yield* socket.nextFrame;
     yield* socket.send(encodeUp(new Take({})));
     const given: Down = yield* socket.nextFrame;

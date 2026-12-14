@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import { names } from "../../test/integration/Lanes.ts";
 import { shard } from "../ci-integration.ts";
 
-test("CI runs every lane once, with hosted, billing and mail on an uncontended runner", () => {
+test("CI runs every lane once, with hosted, billing, mail and notices on an uncontended runner", () => {
   const quiet = shard("serial");
   const other = shard("parallel");
   expect(quiet.concurrency).toBe(1);
   expect(quiet.lanes).toContain("hosted");
   expect(quiet.lanes).toContain("billing");
   expect(quiet.lanes).toContain("mail");
+  expect(quiet.lanes).toContain("notices");
   expect([...quiet.lanes, ...other.lanes].sort()).toEqual([...names].sort());
   expect(() => shard("typo")).toThrow();
 });

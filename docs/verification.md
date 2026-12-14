@@ -218,8 +218,8 @@ collide with `bun run dev`, another lane or another checkout.
   root `AGENTS.md` or `CONTRIBUTING.md` skip stacks. Public documentation
   is under `apps/web` and runs everything. Empty diffs and all other
   events run everything. The required CI job rejects unexpected skips.
-- [Integration](../scripts/ci-integration.ts) runs hosted, billing, mail
-  and usage-object one at a time on one runner. The other runner
+- [Integration](../scripts/ci-integration.ts) runs hosted, billing, mail,
+  notices and usage-object one at a time on one runner. The other runner
   runs the remaining lanes two at a time. A new lane joins that runner.
   Use the lane summaries to check the balance after changes.
 - E2E local, E2E hosted and Harness each have a runner. The two stacks
