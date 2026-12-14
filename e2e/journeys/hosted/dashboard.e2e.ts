@@ -64,6 +64,7 @@ browserJourney(
       // Try Send before signing in. No tenant credentials or sends.
       yield* page.navigate(hosted.webUrl + "/start");
       yield* page.activate("button", "Open sandbox");
+      yield* page.activate("link", "Send");
       yield* page.activate("button", "Publish invoice.paid");
       yield* page.says("Subscriber received invoice.paid");
       // The hosted test stack admits individual addresses by invitation.

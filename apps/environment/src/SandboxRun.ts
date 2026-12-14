@@ -99,7 +99,7 @@ export const exercise = Effect.fn("Sandbox.exercise")(function* (
         ? "Recorded"
         : app === "Subscriber"
           ? "Received"
-          : !state.online
+          : !Trial.latestBilling(state)
             ? "Unavailable"
             : duplicate
               ? "Duplicate ignored"

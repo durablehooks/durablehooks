@@ -23,7 +23,7 @@ future requests enter routing, billing and retention. Private test history
 expires on its original clock. The CLI requires a session and its own reader for the same API.
 The same private reader can try both products in a sandbox. Signed test events and
 outgoing publications use an isolated environment with internal example apps,
-manual replay and no external effects. Each sandbox shares its inbox deadline
+manual replay and no external effects. The first Billing attempt returns a temporary 503. Replaying it needs no setup. Each sandbox shares its inbox deadline
 and allows 25 incoming examples, 25 publications or replays and 100 changes,
 including resets. The address can be kept. After a publication, Activity offers the example recipient and topic as an editable subscriber draft with no URL. Example settings, delivery
 records and credentials never become production routing. An agent can run an

@@ -145,8 +145,6 @@ export default Sandbox.make(
                 send,
                 revision: revision + 1,
               };
-            else if (action === "restore" || action === "break")
-              result = { ...result, online: action === "restore" };
             else if (action === "protect" || action === "unprotect")
               result = { ...result, protected: action === "protect" };
             else {

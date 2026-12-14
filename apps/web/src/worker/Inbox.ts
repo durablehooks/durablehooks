@@ -83,11 +83,17 @@ export const respond = Effect.fn("Inbox.respond")(
     const sandbox =
       running ||
       (Option.isSome(address) && address.value.pathname === sandboxPath);
+    const sending =
+      Option.isSome(address) &&
+      address.value.searchParams.get("view") === "send";
     const redirect = () =>
-      HttpServerResponse.redirect(sandbox ? sandboxPath : "/inbox", {
-        status: 303,
-        headers,
-      });
+      HttpServerResponse.redirect(
+        sandbox ? sandboxPath + (sending ? "?view=send" : "") : "/inbox",
+        {
+          status: 303,
+          headers,
+        },
+      );
     const claim =
       Option.isSome(address) && address.value.pathname === Guest.offer;
     if (running && (request.method !== "POST" || Option.isNone(key)))
@@ -179,8 +185,7 @@ export const respond = Effect.fn("Inbox.respond")(
             SandboxPage,
             {
               state,
-              url: inbox.url,
-              count: inbox.requests.length,
+              sending,
               address: digest.value,
               signUpOpen,
               problem,

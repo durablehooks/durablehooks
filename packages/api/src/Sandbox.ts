@@ -10,8 +10,6 @@ export const actions = [
   "receive",
   "tamper",
   "send",
-  "restore",
-  "break",
   "replay",
   "protect",
   "unprotect",
@@ -38,7 +36,6 @@ export const State = Schema.Struct({
   revision: Schema.Int,
   receive: Schema.Int,
   send: Schema.Int,
-  online: Schema.Boolean,
   protected: Schema.Boolean,
   grants: Schema.Int,
   verified: Schema.Int,
@@ -52,7 +49,6 @@ export const initial = (expires: number): State => ({
   revision: 0,
   receive: 0,
   send: 0,
-  online: false,
   protected: true,
   grants: 0,
   verified: 0,
@@ -69,7 +65,6 @@ export const next = (s: State): Action => {
   if (s.receive >= limit) return "send";
   const billing = latestBilling(s);
   if (!billing) return "receive";
-  if (!s.online) return "restore";
   if (
     !s.protected &&
     billing.outcome === "Access granted" &&

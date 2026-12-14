@@ -6,12 +6,14 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
   const source = document.getElementById(button.dataset.copy ?? "");
   if (!source || !navigator.clipboard) continue;
   button.hidden = false;
+  if (source.id === "agent") source.hidden = true;
   const label = button.textContent;
   button.onclick = async () => {
     try {
       await navigator.clipboard.writeText(source.textContent ?? "");
       button.textContent = "Copied";
     } catch {
+      source.hidden = false;
       button.textContent = "Select and copy manually";
     }
     setTimeout(() => {

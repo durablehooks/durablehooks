@@ -68,9 +68,7 @@ export const InboxPage = Html.component({
               h.a
                 .attr("href", "/inbox/sandbox")
                 .class(cn("text-sm font-medium text-link hover:underline"))
-                .children(
-                  "Try signed events, replay and sending in the sandbox →",
-                ),
+                .children("Replay a failed delivery in the sandbox →"),
               h.p
                 .class(cn("text-sm text-muted-foreground"))
                 .children(

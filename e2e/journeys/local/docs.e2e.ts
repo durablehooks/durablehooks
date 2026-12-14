@@ -352,6 +352,51 @@ test("quickstart opens in place and Escape returns to the same workflow", async 
   await expect(choices).not.toBeVisible();
 });
 
+test("recover one delivery in a private sandbox and keep the same capture URL", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/inbox/sandbox");
+  await expect(browser).toHaveURL("/start");
+  const click = async (name: string) => screen.getByRole("button", name).tap();
+  await click("Open sandbox");
+  await expect(browser).toHaveURL("/inbox/sandbox");
+  await screen.getByRole("link", "Inbox").tap();
+  const url = await browser.evaluate(
+    () => document.querySelector("#capture")?.textContent ?? "",
+  );
+  expect(url.includes("/try/")).toBe(true);
+  await screen
+    .getByRole("link", "Replay a failed delivery in the sandbox →")
+    .tap();
+  await click("Send test webhook");
+  await expect(screen.getByText("One delivery failed")).toBeVisible();
+  await expect(screen.getByText("503", { exact: true })).toBeVisible();
+  await click("Replay failed delivery");
+  await expect(screen.getByText("1 access grant")).toBeVisible();
+  await click("Test duplicate handling");
+  await expect(screen.getByRole("heading", "Duplicate ignored")).toBeVisible();
+  await expect(screen.getByRole("link", "Keep my setup")).toBeVisible();
+  await screen.getByText("More tests").tap();
+  await click("Tamper with body");
+  await expect(
+    screen.getByRole("heading", "Tampered event held"),
+  ).toBeVisible();
+  await screen.getByRole("link", "Send").tap();
+  await click("Publish invoice.paid");
+  await expect(screen.getByText("1 received")).toBeVisible();
+  await screen.getByRole("link", "Receive").tap();
+  await expect(screen.getByText("1 access grant")).toBeVisible();
+  await screen.getByRole("link", "Inbox").tap();
+  await expect(browser).toHaveURL("/inbox");
+  expect(
+    await browser.evaluate(
+      () => document.querySelector("#capture")?.textContent ?? "",
+    ),
+  ).toBe(url);
+});
+
 test("a visitor receives a provider POST in a private inbox without signing in", async ({
   app,
   screen,
@@ -480,41 +525,4 @@ test("generate a payload, verify a signed sample and open the tester from the to
   await expect(screen.getByRole("status")).toContainText("Signature matches");
   await screen.getByRole("link", "Tester").tap();
   await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
-});
-
-test("recover one delivery in a private sandbox and keep the same capture URL", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  await app.open("/inbox/sandbox");
-  await expect(browser).toHaveURL("/start");
-  const click = async (name: string) => screen.getByRole("button", name).tap();
-  await click("Open sandbox");
-  await expect(browser).toHaveURL("/inbox/sandbox");
-  const url = await browser.evaluate(
-    () => document.querySelector("#capture")?.textContent ?? "",
-  );
-  expect(url.includes("/try/")).toBe(true);
-  await click("Send signed event");
-  await expect(screen.getByText("Billing is offline")).toBeVisible();
-  await click("Bring Billing online");
-  await expect(screen.getByText("Billing is back online")).toBeVisible();
-  await click("Replay Billing");
-  await expect(screen.getByText("1 access grant")).toBeVisible();
-  await click("Replay Billing");
-  await expect(screen.getByRole("heading", "Duplicate ignored")).toBeVisible();
-  await click("Tamper with body");
-  await expect(
-    screen.getByRole("heading", "Tampered event held"),
-  ).toBeVisible();
-  await click("Publish invoice.paid");
-  await expect(screen.getByText("1 received")).toBeVisible();
-  await screen.getByRole("link", "Inbox").tap();
-  await expect(browser).toHaveURL("/inbox");
-  expect(
-    await browser.evaluate(
-      () => document.querySelector("#capture")?.textContent ?? "",
-    ),
-  ).toBe(url);
 });

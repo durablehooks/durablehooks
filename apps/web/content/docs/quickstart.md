@@ -5,7 +5,7 @@ description: Connect a provider and confirm that a signed event reaches your app
 
 ## Try a webhook in your browser
 
-Choose **Open sandbox** in [Get started](/start). Send a signed event, restore Billing and replay twice. You should see two successful Billing attempts and one access grant. Try **Tamper with body** to see verification stop a request before delivery, or publish an invoice to an example subscriber.
+Choose **Open sandbox** in [Get started](/start). Send a signed event. Billing returns 503 on its first attempt. Choose **Replay failed delivery**, then **Test duplicate handling**. You should see two successful Billing attempts and one access grant. Under **More tests**, try **Tamper with body** to see verification stop a request before delivery, or switch to **Send** to publish an invoice to an example subscriber.
 
 Your one-hour sandbox allows 25 incoming examples, 25 publications or replays combined and 100 changes in total. Reset keeps these counts. The example apps run internally with manual replays. They never receive your inbox contents.
 

@@ -588,20 +588,20 @@ test(
     expect(first.verified).toBe(1);
     expect(first.attempts.map((a) => a.status).sort()).toEqual([204, 503]);
     expect((yield* call("receive", 0)).status).toBe(409);
-    yield* act("restore", 1);
-    expect((yield* act("replay", 2)).grants).toBe(1);
-    const repeated = yield* act("replay", 3);
+    expect(Trial.next(first)).toBe("replay");
+    expect((yield* act("replay", 1)).grants).toBe(1);
+    const repeated = yield* act("replay", 2);
     expect(repeated.attempts.at(-1)?.outcome).toBe("Duplicate ignored");
     expect(repeated.attempts.filter((a) => a.app === "Analytics")).toHaveLength(
       1,
     );
-    const held = yield* act("tamper", 4);
+    const held = yield* act("tamper", 3);
     expect(held.held).toBe(1);
     expect(held.attempts).toEqual(repeated.attempts);
-    expect((yield* act("send", 5)).attempts.at(-1)?.app).toBe("Subscriber");
-    yield* act("unprotect", 6);
-    expect((yield* act("replay", 7)).grants).toBe(2);
-    const reset = yield* act("reset", 8);
+    expect((yield* act("send", 4)).attempts.at(-1)?.app).toBe("Subscriber");
+    yield* act("unprotect", 5);
+    expect((yield* act("replay", 6)).grants).toBe(2);
+    const reset = yield* act("reset", 7);
     expect(reset.attempts).toEqual([]);
     expect(reset.receive).toBe(2);
     expect(reset.send).toBe(4);

@@ -2258,7 +2258,7 @@ test(
       api.get(webUrl + "/inbox/sandbox", { headers: { cookie: reader } });
     const trial = yield* sandbox();
     const page = yield* trial.text;
-    expect(page.includes("Send signed event")).toBe(true);
+    expect(page.includes("Send test webhook")).toBe(true);
     expect(page.includes("private test")).toBe(false);
     expect(page.includes(reader.split("=")[1] ?? "")).toBe(false);
     expect(trial.headers["x-robots-tag"]).toBe("noindex");
@@ -2277,7 +2277,7 @@ test(
       (yield* claim(both, webUrl, environmentId, "a".repeat(43))).status,
     ).toBe(409);
     expect((yield* claim(both)).status).toBe(204);
-    expect((yield* (yield* sandbox()).text).includes("Send signed event")).toBe(
+    expect((yield* (yield* sandbox()).text).includes("Send test webhook")).toBe(
       false,
     );
     // Retrying the same claim after a lost response is safe.

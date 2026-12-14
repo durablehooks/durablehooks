@@ -9,11 +9,11 @@ import { show, target } from "../Dh.ts";
 import { provision, request } from "../GuestInbox.ts";
 
 const scenarios = {
-  recovery: ["receive", "restore", "replay"],
-  duplicates: ["receive", "restore", "replay", "replay", "unprotect", "replay"],
+  recovery: ["receive", "replay"],
+  duplicates: ["receive", "replay", "replay", "unprotect", "replay"],
   signature: ["receive", "tamper"],
   send: ["send"],
-  check: ["receive", "restore", "replay", "replay", "tamper", "send"],
+  check: ["receive", "replay", "replay", "tamper", "send"],
 } as const satisfies Record<string, ReadonlyArray<Trial.Action>>;
 const Scenario = Schema.Literals([
   "check",
