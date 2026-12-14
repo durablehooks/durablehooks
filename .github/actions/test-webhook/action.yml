@@ -1,0 +1,18 @@
+name: Test webhooks with Durablehooks
+description: Check that a local Node handler accepts a signed event and rejects a tampered copy.
+inputs:
+  handler:
+    description: Path to a module with a default Node HTTP request listener export.
+    required: true
+  provider:
+    description: Built-in Durablehooks signing preset.
+    default: github
+  event:
+    description: Bundled event name for the chosen provider.
+    default: push
+  path:
+    description: Local URL path for the handler.
+    default: /webhooks
+runs:
+  using: node24
+  main: run.mjs
