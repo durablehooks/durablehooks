@@ -49,6 +49,14 @@ export const ConnectInput = Schema.Struct({
 });
 export type ConnectInput = typeof ConnectInput.Type;
 
+/** Only the winning write created a connection. Older objects return
+ * plain routing during a rolling deployment, so absence means unknown. */
+export class ConnectedRouting extends AppliedRouting.extend<ConnectedRouting>(
+  "ConnectedRouting",
+)({
+  created: Schema.optionalKey(Schema.Boolean),
+}) {}
+
 /** How many times a write that lost to another is decided again. */
 const tries = 5;
 
@@ -81,7 +89,7 @@ export class Routing extends Context.Service<
     readonly connect: (
       input: ConnectInput,
     ) => Effect.Effect<
-      AppliedRouting,
+      ConnectedRouting,
       DestinationNotFound | DestinationExists | SourceExists | PersistenceError
     >;
 
@@ -109,9 +117,9 @@ export class Routing extends Context.Service<
        * Runs `step` until it has written, or found nothing to write: it
        * answers `undefined` when its write lost to another.
        */
-      const untilWritten = <E>(
+      const untilWritten = <A, E>(
         operation: string,
-        step: Effect.Effect<AppliedRouting | undefined, E>,
+        step: Effect.Effect<A | undefined, E>,
       ) =>
         Effect.gen(function* () {
           for (let attempt = 1; attempt <= tries; attempt++) {
@@ -269,7 +277,7 @@ export class Routing extends Context.Service<
               result.destination === undefined &&
               result.connection === undefined
             ) {
-              return previous;
+              return new ConnectedRouting({ ...previous, created: false });
             }
             const appliedAt = yield* DateTime.now;
             const next = new AppliedRouting({
@@ -296,7 +304,12 @@ export class Routing extends Context.Service<
               ],
               previous.version,
             );
-            return wrote ? next : undefined;
+            return wrote
+              ? new ConnectedRouting({
+                  ...next,
+                  created: result.connection !== undefined,
+                })
+              : undefined;
           }),
         );
         yield* Effect.annotateCurrentSpan({

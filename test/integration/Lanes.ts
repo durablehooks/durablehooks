@@ -88,6 +88,9 @@ export const defaults: Readonly<Record<string, string>> = {
  */
 export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_AUTH",
+  "DURABLEHOOKS_POSTHOG_KEY",
+  "DURABLEHOOKS_POSTHOG_HOST",
+  "DURABLEHOOKS_POSTHOG_SERVER_KEY",
   "DURABLEHOOKS_MAIL_FROM",
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
   "DURABLEHOOKS_SIGNUP_OPEN",
@@ -146,6 +149,15 @@ export const lanes = {
       // Kept a month: nothing a file stores is that old, so nothing is
       // pruned, and `receive.test.ts` sees the setting reach the object.
       DURABLEHOOKS_RETENTION_DAYS: "30",
+    },
+  },
+  analytics: {
+    files: ["analytics.test.ts"],
+    settings: {
+      DURABLEHOOKS_AUTH: "true",
+      DURABLEHOOKS_SIGNUP_ALLOWLIST: "owner@analytics.example.test",
+      DURABLEHOOKS_OPERATORS: "operator@analytics.example.test",
+      DURABLEHOOKS_POSTHOG_SERVER_KEY: "phc_local_test",
     },
   },
   hosted: {

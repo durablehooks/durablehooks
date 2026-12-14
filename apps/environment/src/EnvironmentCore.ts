@@ -333,6 +333,7 @@ import {
   SetAlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
+  ConnectedRoutingWire,
   AttemptDetailWire,
   CheckAgainQueryWire,
   CheckedAgainBatchWire,
@@ -463,6 +464,7 @@ const encodeDeliveryDetail = encode(DeliveryDetailWire);
 const encodeDeliveryDetails = encode(DeliveryDetailsWire);
 const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
+const encodeConnected = encode(ConnectedRoutingWire);
 const encodeRouting = encode(AppliedRoutingWire);
 const encodePresence = encode(PresenceWire);
 const encodeReplayed = encode(ReplayedBatchWire);
@@ -2339,7 +2341,7 @@ export const make = (options: Options) =>
               Effect.flatMap(({ environmentId: id, input: asked }) =>
                 routing.connect({ environmentId: id, ...asked }),
               ),
-              Effect.flatMap(encodeRouting),
+              Effect.flatMap(encodeConnected),
             ),
           ),
         ),

@@ -168,7 +168,40 @@ export const billingMail = sqliteTable("billing_mail", {
   sent: integer("sent"),
 });
 
+/** A queue receipt is also the count. Redelivery cannot increment twice.
+ * Only the transport ID, UTC hour and one of two fixed labels are retained. */
+export const productCounts = sqliteTable(
+  "product_counts",
+  {
+    id: text("id").primaryKey(),
+    hour: integer("hour").notNull(),
+    label: text("label").notNull(),
+  },
+  (t) => [index("product_counts_hour").on(t.hour)],
+);
+
+/** Freeze an hour before sending it, including the event UUIDs for retries. */
+export const productExports = sqliteTable("product_exports", {
+  hour: integer("hour").primaryKey(),
+  events: text("events").notNull(),
+  sent: integer("sent").notNull().default(0),
+});
+
+/** One claim per workspace for the Growth cohort lifetime. An environment
+ * deletion must not turn the next successful delivery into another first. */
+export const productActivations = sqliteTable(
+  "product_activations",
+  {
+    workspaceId: text("workspace_id").primaryKey(),
+    hour: integer("hour").notNull(),
+  },
+  (t) => [index("product_activations_hour").on(t.hour)],
+);
+
 export const relations = defineRelations({
+  productActivations,
+  productCounts,
+  productExports,
   billingPeriods,
   billingExports,
   billingMail,

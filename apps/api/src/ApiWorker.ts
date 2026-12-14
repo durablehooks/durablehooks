@@ -121,6 +121,7 @@ import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
+import * as ProductCounts from "@durablehooks/notices-queue/ProductCounts";
 import { RuntimeContext, Stage } from "alchemy";
 import {
   Config,
@@ -232,6 +233,15 @@ export default ApiWorker.make(
     const guests = Guest.client(yield* Guest.GuestInbox.from(EnvironmentHost));
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
+    const count = yield* ProductCounts.bind;
+    const connected = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (
+        request.cookies["dh-no-count"] !== "1" &&
+        request.headers["sec-gpc"] !== "1"
+      )
+        yield* count("connections created");
+    });
     // Which destination URLs routing may name: public addresses only,
     // unless a local stack says `any` (`DestinationAddress.reach`).
     const destinations = yield* DestinationAddress.reach;
@@ -1040,6 +1050,10 @@ export default ApiWorker.make(
                 setBy(who),
                 oauthGrant ? oauth.simulator : undefined,
               ).pipe(
+                Effect.tap(({ created }) =>
+                  created ? connected : Effect.void,
+                ),
+                Effect.map(({ result }) => result),
                 Effect.provide([
                   FetchHttpClient.layer,
                   SecureRandom.layerWebCrypto,
@@ -1208,7 +1222,12 @@ export default ApiWorker.make(
               Effect.flatMap(caller, (who) =>
                 onEnvironment(params, (object) =>
                   Effect.flatMap(connection(payload), (read) =>
-                    object.connectDestination({ ...read, by: setBy(who) }),
+                    object.connectDestination({ ...read, by: setBy(who) }).pipe(
+                      Effect.tap(({ created }) =>
+                        created ? connected : Effect.void,
+                      ),
+                      Effect.map((routing) => new AppliedRouting(routing)),
+                    ),
                   ),
                 ),
               ),

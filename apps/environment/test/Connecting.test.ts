@@ -45,6 +45,7 @@ it.effect(
       const delivered = yield* h.settled(deliveryId);
 
       expect(connected.version).toBe(2);
+      expect(connected.created).toBe(true);
       expect(connected.added.destinations.map(String)).toEqual(["hooks"]);
       expect(connected.added.connections).toMatchObject([
         { source: "hello", destination: "hooks" },
@@ -60,6 +61,7 @@ it.effect(
         connect("hello", "hooks", hooks),
       );
       expect(again.version).toBe(2);
+      expect(again.created).toBe(false);
 
       // A name taken, by another URL: refused, and nothing changes.
       const taken = yield* h.client

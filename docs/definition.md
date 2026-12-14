@@ -313,12 +313,17 @@ edge).
 - One trace per attempt, linked to the ingest trace.
 - The product's delivery views are rendered from the environment's own
   tables, never from a tracing vendor.
+- Hosted product reporting sends [hourly totals](growth/README.md#posthog)
+  to PostHog. Server events have no visitor or tenant identity. The Usage
+  ledger remains authoritative for billing. Page and connection counts
+  honour the browser opt-out. Operational totals are independent of it.
 - With a project token and an explicit browser opt-in, PostHog receives
   public page categories and actions, recognized search and AI referral
   service names, dashboard route patterns, command
   outcomes and failure locations. A random browser ID connects these
   events. Account identifiers, webhook contents, raw URLs, error messages
-  and session recordings are excluded. Change consent at `/privacy`.
+  and session recordings are excluded. Browser analytics are off by default.
+  Only `/privacy` offers the choice to turn them on or off.
   The web Worker proxies events. Delivery telemetry is separate.
 - A canary watches the hosted service from outside. Acme (`acme/`) is a
   customer in another Cloudflare account: when asked to (a run, from the

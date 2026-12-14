@@ -231,6 +231,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   declared, and the answer is a status alone: PostHog's body and its type
   are never served from the dashboard's origin. Without a token the path
   is answered as any unknown path.
+- **Hourly analytics.** Only the hosted admin Worker reads the server
+  totals for export. Web and API can enqueue a fixed label. These queue
+  messages carry no visitor ID. The admin Worker sends a new request to
+  the configured PostHog regional capture host with redirects disabled.
+  Only the hour, metric, count, synthetic IDs and capture settings leave.
+  There is no public export route. See [PostHog](growth/README.md#posthog).
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. A
