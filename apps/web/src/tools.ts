@@ -1,4 +1,4 @@
-/** The public tools run entirely in this tab. Ignore in-flight work after an edit or navigation. */
+/** Only an explicit workspace handoff submits the edited test event. Ignore in-flight work after an edit or navigation. */
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { DateTime, Effect, Option, Schema } from "effect";
@@ -267,6 +267,29 @@ window.addEventListener("pagehide", clear);
 enableDownloads();
 for (const [id, run] of Object.entries({
   generate: () => sample(),
+  workspace: () => {
+    if (file() || body.disabled || !body.value || body.value.length > 8192) {
+      result.textContent =
+        "Enter up to 8,192 characters of test JSON. Files stay here.";
+      return;
+    }
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = "/inbox/workspace?import=1";
+    for (const [name, value] of Object.entries({
+      provider: selected(),
+      event: choice().fixture.event,
+      body: body.value,
+    })) {
+      const field = document.createElement("input");
+      field.type = "hidden";
+      field.name = name;
+      field.value = value;
+      form.append(field);
+    }
+    document.body.append(form);
+    form.submit();
+  },
   recheck: () => {
     arrival.value = recheck?.dataset.arrival ?? "";
     return calculate("verify");

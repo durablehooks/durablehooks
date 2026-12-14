@@ -599,7 +599,9 @@ export const WorkspacePage = Html.component({
                                   ),
                                 )
                                 .children(
-                                  requests.length + " incoming requests →",
+                                  requests.length === 1
+                                    ? "1 incoming request →"
+                                    : requests.length + " incoming requests →",
                                 ),
                             s.attempts.length || s.held
                               ? history

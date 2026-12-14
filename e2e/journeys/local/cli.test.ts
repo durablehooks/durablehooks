@@ -320,6 +320,14 @@ journey(
     expect(report.stdout).toContain("Duplicate ignored");
     expect(report.stdout).not.toContain("/try/");
     expect(report.stdout).not.toContain("whsec_");
+    for (const command of ["receive", "replay", "status"]) {
+      const run = yield* dh.run("sandbox", command, "--json");
+      expect(run.code, run.stderr).toBe(0);
+      expect(run.stdout).not.toContain("/try/");
+      expect(run.stdout).not.toContain('"config"');
+      if (command === "replay") expect(run.stdout).toContain("Access granted");
+    }
+    expect((yield* dh.run("sandbox", "pair", "--json")).code).toBe(1);
     expect((yield* dh.run("init", "receive")).stdout === before.stdout).toBe(
       true,
     );

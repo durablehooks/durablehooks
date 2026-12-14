@@ -184,7 +184,7 @@ describe("every page", () => {
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? ['<script defer src="/assets/docs.js"></script>']
           : path.startsWith("/tools/")
-            ? ['<script defer src="/assets/tools.js"></script>']
+            ? ['<script type="module" src="/assets/tools.js"></script>']
             : path === "/" || path === "/start" || path === "/tools"
               ? ['<script defer src="/assets/quickstart.js"></script>']
               : [],

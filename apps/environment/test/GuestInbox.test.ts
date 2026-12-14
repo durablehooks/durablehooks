@@ -80,3 +80,24 @@ it.effect(
       expect(yield* restored.claim(winners[0] ? second : first)).toBe(false);
     }),
 );
+
+it.effect("only one browser can redeem a pairing code before it expires", () =>
+  Effect.gen(function* () {
+    const ports = ObjectPorts.make();
+    const guest = yield* GuestInboxCore.make(
+      Context.get(ports.context, ObjectStorage),
+      Context.get(ports.context, AlarmStore),
+    );
+    yield* guest.create();
+    yield* guest.pair("right", "sealed");
+    expect(yield* guest.redeem("wrong")).toBeNull();
+    const results = yield* Effect.all(
+      [guest.redeem("right"), guest.redeem("right")],
+      { concurrency: 2 },
+    );
+    expect(results.filter(Boolean)).toEqual(["sealed"]);
+    yield* guest.pair("new", "second");
+    yield* TestClock.adjust("5 minutes");
+    expect(yield* guest.redeem("new")).toBeNull();
+  }),
+);
