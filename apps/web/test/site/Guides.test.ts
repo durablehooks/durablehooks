@@ -114,6 +114,32 @@ const trailing = (headers: Headers): Headers | undefined => {
 
 const guides: ReadonlyArray<Guide> = [
   {
+    page: "guides/cloudflare-workers",
+    preset: "shopify",
+    says: ["X-Shopify-Hmac-Sha256", "crypto.subtle.verify"],
+    env: {},
+    wiring: {},
+    run: {
+      "worker.js": async (module, { headers, body, secret }) => {
+        const worker = module.default as {
+          fetch: (
+            request: Request,
+            env: { SHOPIFY_SECRET: string },
+          ) => Promise<Response>;
+        };
+        const response = await worker.fetch(
+          new Request("https://worker.test/shopify", {
+            method: "POST",
+            headers,
+            body,
+          }),
+          { SHOPIFY_SECRET: secret },
+        );
+        return response.status === 204;
+      },
+    },
+  },
+  {
     page: "guides/github",
     preset: "github",
     says: ["X-Hub-Signature-256", "timingSafeEqual"],

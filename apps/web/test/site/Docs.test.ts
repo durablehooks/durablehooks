@@ -275,6 +275,9 @@ describe("the search index", () => {
 test("a reader can discover the tutorials, buying guides, articles and tools from home", () => {
   for (const [hub, destination] of [
     ["/docs/guides", "/docs/guides/github"],
+    ["/docs/guides", "/docs/guides/stripe-subscriptions"],
+    ["/docs/guides", "/docs/guides/shopify-replay"],
+    ["/docs/guides", "/docs/guides/cloudflare-workers"],
     ["/compare", "/compare/hookdeck"],
     ["/blog", "/blog/replay"],
     ["/tools", "/inbox"],

@@ -13,6 +13,19 @@ Seeing `No signatures found matching the expected signature for payload`? Check 
 Find the Stripe webhook route. Check middleware order, the raw body and which environment variable provides the endpoint signing secret. With synthetic local test data, prove the original body passes and changing one byte fails. Never print secrets or call a live Stripe account.
 ```
 
+## Why does my Stripe webhook work locally but fail in production?
+
+Open the live destination in [Stripe Workbench](https://docs.stripe.com/webhooks) and find the delivery for the event ID. Start with the first difference from localhost.
+
+| What you see      | What to check                                                                                                                                                                                                                             |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No attempt        | Confirm the event happened in the live account and the destination subscribes to that event type. A sandbox subscription won’t exercise this URL.                                                                                         |
+| 301 or 302        | Register the final HTTPS path directly. Check redirects for login, host names and trailing slashes.                                                                                                                                       |
+| 400 or 401        | Check which layer rejected the POST. If the handler reports a signature mismatch, replace the local listener key with the live destination’s signing secret in the deployed environment. Check that middleware passes the original bytes. |
+| 2xx but no update | Follow the event ID to the queue or [downstream delivery](/blog/replay). Check whether the app committed the change before resending.                                                                                                     |
+
+Reproduce the middleware check in staging using a [sandbox subscription](/docs/guides/stripe-subscriptions) and its own endpoint secret. Compare the route, status and verification result without logging secrets or request bodies.
+
 ## How Stripe signs a webhook
 
 Every webhook Stripe sends carries one header:
