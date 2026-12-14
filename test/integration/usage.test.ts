@@ -35,6 +35,7 @@ import { Effect, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { overviewWorkspaces } from "@durablehooks/api/AdminApi";
+import * as Budget from "./Budget.ts";
 import * as Stack from "./Stack.ts";
 
 const password = "correct horse battery staple";
@@ -44,7 +45,9 @@ const operatorEmail = "operator@usage.example.test";
 // lane's list, and the tenant is let in by the operator. The lane's other
 // files share the stack, so what this file reads of the directory, the log
 // and usage is its own.
-const { test, stack } = Stack.make({ operators: [operatorEmail] });
+const { test, stack, operatorSession } = Stack.make({
+  operators: [operatorEmail],
+});
 const timeout = { timeout: 180_000 };
 
 /** Every webhook's body: its length is what `request_bytes` counts. */
@@ -139,20 +142,16 @@ const signIn = (origin: string, email: string) =>
 
 const SignedIn = Schema.Struct({ token: Schema.String });
 
-/** The operator's cookie, once signed in: one session serves the file. */
-let operatorSession: string | undefined;
-
-/** The operator, signed in on the admin origin: its cookie. */
-const operatorCookie = Effect.gen(function* () {
-  if (operatorSession !== undefined) return operatorSession;
-  const { adminUrl } = yield* stack;
-  yield* signUp(operatorEmail);
-  yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
-  const signedIn = yield* signIn(adminUrl, operatorEmail);
-  expect(signedIn.status).toBe(200);
-  operatorSession = signedIn.cookie;
-  return signedIn.cookie;
-});
+const operatorCookie = operatorSession(
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    expect((yield* signUp(operatorEmail)).status).toBe(200);
+    yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
+    const signedIn = yield* signIn(adminUrl, operatorEmail);
+    expect(signedIn.status).toBe(200);
+    return signedIn.cookie;
+  }),
+);
 
 /**
  * A tenant the operator let in, with a workspace of `count` environments,
@@ -170,6 +169,7 @@ const tenantWorkspace = (name: string, count: number) =>
     // Signed up is signed in: the answer carries the session's token.
     const signedUp = yield* signUp(email);
     expect(signedUp.status).toBe(200);
+    Budget.mark("signed up");
     const { token } = yield* Schema.decodeUnknownEffect(SignedIn)(
       json(signedUp),
     );
@@ -182,12 +182,14 @@ const tenantWorkspace = (name: string, count: number) =>
     const workspace = yield* api.workspaces.create({
       payload: { name: `${name} Ltd` },
     });
+    Budget.mark("workspace");
     const environments = [];
     for (let n = 0; n < count; n++) {
       const environment = yield* api.environments.create({
         params: { workspaceId: workspace.id },
         payload: { name: `production-${n}` },
       });
+      Budget.mark("environment");
       yield* api.routing.apply({
         query: {},
         params: { environmentId: environment.id },
@@ -467,6 +469,8 @@ test(
       { concurrency: "unbounded" },
     );
 
+    Budget.mark("posted");
+
     // Invalid queries need no usage data. Check them while the meter
     // writes the first reports instead of racing it with the Overview.
     for (const refused of [
@@ -489,6 +493,8 @@ test(
       ({ workspaces }) => atLeast(sumOf(workspaces), delivered(6)),
       "all six deliveries to reach the workspace ledger",
     );
+
+    Budget.mark("ledger");
 
     // Every tenant's: the lane's other files' tenants share the stack, and
     // what they made may still be counted, so the Overview holds at least
