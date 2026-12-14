@@ -8,12 +8,16 @@ import { jurisdiction } from "./Jurisdiction.ts";
 
 export interface GuestRpc {
   readonly target: () => Effect.Effect<EnvironmentId | null>;
+  readonly pair: (hash: string, sealed: string) => Effect.Effect<boolean>;
+  readonly redeem: (hash: string) => Effect.Effect<string | null>;
   readonly claim: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
   readonly create: () => Effect.Effect<number>;
+  readonly count: () => Effect.Effect<number | null>;
   readonly inspect: () => Effect.Effect<typeof History.Type | null>;
   readonly capture: (
     contentType: string,
     body: string,
+    example?: string,
   ) => Effect.Effect<number>;
 }
 

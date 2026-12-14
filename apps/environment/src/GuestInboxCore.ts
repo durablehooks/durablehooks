@@ -7,12 +7,22 @@ import {
   Capture,
   lifetimeSeconds,
   maxRequests,
+  maxExamples,
 } from "@durablehooks/api/GuestInbox";
 import * as Alarm from "./Alarm.ts";
 import type { AlarmStore } from "./AlarmStore.ts";
 import { Clock, Effect, Schema, Semaphore } from "effect";
 
-const State = Schema.Struct({ expires: Schema.Number, count: Schema.Number });
+const Pairing = Schema.Struct({
+  hash: Schema.String,
+  sealed: Schema.String,
+  until: Schema.Number,
+});
+const State = Schema.Struct({
+  expires: Schema.Number,
+  count: Schema.Number,
+  examples: Schema.optionalKey(Schema.Number),
+});
 export const make = (
   storage: Pick<
     ObjectStorage["Service"],
@@ -43,6 +53,36 @@ export const make = (
     });
     return {
       target: () => serial(target),
+      pair: (hash: string, sealed: string) =>
+        serial(
+          Effect.gen(function* () {
+            if ((yield* target) || !(yield* active)) return false;
+            yield* storage.put("pair", {
+              hash,
+              sealed,
+              until: (yield* Clock.currentTimeMillis) + 300000,
+            });
+            return true;
+          }),
+        ),
+      redeem: (hash: string) =>
+        serial(
+          Effect.gen(function* () {
+            if ((yield* target) || !(yield* active)) return null;
+            const value = yield* storage.get("pair");
+            if (value === undefined) return null;
+            const pair = yield* Schema.decodeUnknownEffect(Pairing)(value).pipe(
+              Effect.orDie,
+            );
+            if (
+              pair.hash !== hash ||
+              pair.until <= (yield* Clock.currentTimeMillis)
+            )
+              return null;
+            yield* storage.deleteMany(["pair"]);
+            return pair.sealed;
+          }),
+        ),
       claim: (environmentId: EnvironmentId) =>
         serial(
           Effect.gen(function* () {
@@ -59,8 +99,15 @@ export const make = (
             const expires =
               (yield* Clock.currentTimeMillis) + lifetimeSeconds * 1000;
             yield* alarm.schedule(expires);
-            yield* storage.put("inbox", { expires, count: 0 });
+            yield* storage.put("inbox", { expires, count: 0, examples: 0 });
             return expires;
+          }),
+        ),
+      count: () =>
+        serial(
+          Effect.gen(function* () {
+            if (yield* target) return null;
+            return (yield* active)?.count ?? null;
           }),
         ),
       inspect: () =>
@@ -82,7 +129,7 @@ export const make = (
             return { expires: state.expires, requests };
           }),
         ),
-      capture: (contentType: string, body: string) =>
+      capture: (contentType: string, body: string, example?: string) =>
         serial(
           Effect.gen(function* () {
             const state = yield* active;
@@ -90,12 +137,41 @@ export const make = (
             // Never acknowledge such a post into a now-inaccessible inbox.
             if (yield* target) return 503;
             if (!state) return 404;
-            if (state.count >= maxRequests) return 429;
+            // Keep the sequence shared for ordering and polling. Older inboxes
+            // did not split their allowance, so recover it once on the next write.
+            let examples = state.examples;
+            if (examples === undefined) {
+              const previous = yield* storage.getMany(
+                Array.from({ length: state.count }, (_, i) => String(i + 1)),
+              );
+              examples = 0;
+              for (const value of previous.values()) {
+                const row = yield* Schema.decodeUnknownEffect(Capture)(
+                  value,
+                ).pipe(Effect.orDie);
+                if (row.example !== undefined) examples++;
+              }
+            }
+            if (
+              example !== undefined
+                ? examples >= maxExamples
+                : state.count - examples >= maxRequests
+            )
+              return 429;
             const count = state.count + 1;
             const at = yield* Clock.currentTimeMillis;
             yield* storage.putAll({
-              inbox: { ...state, count },
-              [String(count)]: { at, contentType, body },
+              inbox: {
+                ...state,
+                count,
+                examples: examples + (example === undefined ? 0 : 1),
+              },
+              [String(count)]: {
+                at,
+                contentType,
+                body,
+                ...(example ? { example } : {}),
+              },
             });
             return 200;
           }),
@@ -109,8 +185,10 @@ export const make = (
                 ? storage.deleteAll
                 : storage.deleteMany([
                     "inbox",
-                    ...Array.from({ length: maxRequests }, (_, i) =>
-                      String(i + 1),
+                    "pair",
+                    ...Array.from(
+                      { length: maxRequests + maxExamples },
+                      (_, i) => String(i + 1),
                     ),
                   ]),
             ),

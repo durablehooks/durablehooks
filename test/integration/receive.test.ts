@@ -534,15 +534,43 @@ test(
       Guest.maxRequests,
     );
     expect(codes.filter((code) => code === 429)).toHaveLength(1);
+    const issue = yield* HttpClient.execute(
+      HttpClientRequest.post(apiUrl + Guest.pairPath).pipe(
+        HttpClientRequest.bearerToken(reader),
+      ),
+    );
+    expect(issue.status).toBe(200);
+    const pairing = yield* Schema.decodeUnknownEffect(Guest.Pair)(
+      yield* issue.json,
+    );
+    const redeem = () =>
+      HttpClient.execute(
+        HttpClientRequest.post(apiUrl + Guest.pairPath).pipe(
+          HttpClientRequest.bodyJsonUnsafe(pairing),
+        ),
+      );
+    const paired = yield* redeem();
+    expect(paired.status).toBe(200);
+    expect((yield* paired.text).includes(reader)).toBe(true);
+    expect((yield* redeem()).status).toBe(404);
+    const attempt = yield* HttpClient.execute(
+      HttpClientRequest.post(apiUrl + Guest.examplePath).pipe(
+        HttpClientRequest.bearerToken(reader),
+        HttpClientRequest.bodyJsonUnsafe({ event: "invoice.paid", body: "{}" }),
+      ),
+    );
+    expect(attempt.status).toBe(200);
     const answer = yield* read(reader);
     expect(answer.status).toBe(200);
     expect(answer.headers["cache-control"]).toContain("no-store");
     const raw = yield* answer.json;
     expect(JSON.stringify(raw).includes("never")).toBe(false);
     const inbox = yield* Schema.decodeUnknownEffect(Guest.Inbox)(raw);
-    expect(new Set(inbox.requests.map((r) => r.body)).size).toBe(
-      Guest.maxRequests,
-    );
+    expect(inbox.requests[0]?.example).toBe("invoice.paid");
+    expect(Guest.requestCount(inbox.requests)).toBe(Guest.maxRequests);
+    expect(
+      new Set(inbox.requests.filter((r) => !r.example).map((r) => r.body)).size,
+    ).toBe(Guest.maxRequests);
   }),
   timeout,
 );

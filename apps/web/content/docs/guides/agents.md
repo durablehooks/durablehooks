@@ -63,3 +63,11 @@ Claude Code saves this privately for this project. The Codex command registers t
 ## Investigate real deliveries later
 
 A local test cannot check provider registration. [Send a sandbox event](/docs/quickstart) to check that separately. If you already receive webhooks in Durablehooks, you can opt into [hosted MCP](/docs/cli/providers#hosted-mcp) and grant read-only access to one environment. It reads managed delivery summaries. Keep development keys, fixtures and local history on your machine.
+
+## Inspect a temporary inbox
+
+For an account-free receiving test, have your agent run `dh init receive --json`,
+send a synthetic POST to the returned URL and inspect `dh inbox --guest --json`.
+Ask for a summary without private URLs or bodies. To inspect that inbox yourself,
+run [dh inbox --pair](/docs/cli/inbox) interactively. Never ask the agent to
+share a pairing code.

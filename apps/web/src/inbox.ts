@@ -1,8 +1,8 @@
 /** Progressive enhancement for the private page only. No credentials or
- * webhook bodies in JS state. Stop polling once the first request arrives. */
+ * webhook bodies in JS state. Bound background polling and stop while the tab is hidden. */
 import { toolClipboard } from "./ToolClipboard.ts";
 import { enableDownloads } from "./BodyDownload.ts";
-import { formattedBody } from "./site/FormattedBody.ts";
+import { formattedBody } from "./lib/FormattedBody.ts";
 
 for (const raw of document.querySelectorAll<HTMLElement>("[data-original]")) {
   raw.textContent = decodeURIComponent(raw.dataset.original!);
@@ -66,6 +66,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
       await navigator.clipboard.writeText(source.textContent ?? "");
       button.textContent = "Copied";
     } catch {
+      source.hidden = false;
       button.textContent = "Select and copy manually";
     }
     setTimeout(() => {
@@ -75,6 +76,7 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(
 }
 const waiting = document.getElementById("waiting");
 if (waiting) {
+  const count = waiting.dataset.count ?? "0";
   let remaining = 60;
   const poll = async () => {
     if (!document.hidden) {
@@ -83,15 +85,47 @@ if (waiting) {
           headers: { accept: "application/json" },
           cache: "no-store",
         });
-        if (response.ok && (await response.text()) !== "0")
+        if (response.ok && (await response.text()) !== count)
           return location.reload();
+        if (response.status === 404 && waiting.dataset.count !== undefined)
+          return location.replace("/start");
         if (!response.ok) remaining = 0;
       } catch {
         remaining = 0;
       }
     }
-    if (--remaining > 0) setTimeout(() => void poll(), 3000);
+    if (!document.hidden) remaining--;
+    if (remaining > 0) setTimeout(() => void poll(), 3000);
     else waiting.textContent = "Refresh to check for new requests.";
   };
   setTimeout(() => void poll(), 3000);
+}
+
+// A tab may sign up, switch accounts or return to a different inbox.
+// Only a click on Keep authorizes the matching offer in this tab.
+for (const link of document.querySelectorAll<HTMLAnchorElement>(
+  "a[data-keep]",
+)) {
+  link.addEventListener("click", () => {
+    try {
+      sessionStorage.setItem("dh.keep", link.dataset.keep!);
+    } catch {
+      /* Show the manual offer if storage is unavailable. */
+    }
+  });
+}
+const expiry = document.getElementById("expiry");
+if (expiry) {
+  const duration = Number(expiry.dataset.expires);
+  const start = performance.now();
+  const check = () => {
+    const left = duration - (performance.now() - start);
+    if (left <= 0) return location.replace("/start");
+    expiry.textContent = Math.ceil(left / 60000) + " min left";
+    setTimeout(check, Math.min(15000, left));
+  };
+  check();
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
 }

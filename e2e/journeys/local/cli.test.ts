@@ -297,6 +297,9 @@ journey(
     expect(posted.status).toBe(200);
     const again = yield* dh.run("init", "receive");
     expect(again.stdout === first.stdout).toBe(true);
+    const deniedPair = yield* dh.run("inbox", "--pair", "--json");
+    expect(deniedPair.code).toBe(1);
+    expect(deniedPair.stdout).not.toContain("/try/");
     const read = yield* dh.run("inbox", "--guest");
     expect(read.code, read.stderr).toBe(0);
     expect(read.stdout).toContain("invoice.paid");

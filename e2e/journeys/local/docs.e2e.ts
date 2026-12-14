@@ -352,6 +352,66 @@ test("quickstart opens in place and Escape returns to the same workflow", async 
   await expect(choices).not.toBeVisible();
 });
 
+test("open edited JSON in a private workspace without transferring the signing secret", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/tools/signature-verifier");
+  const page = liveSurface(chromium).page();
+  await page.locator("#payload").fill('{"amount":4201}');
+  await page.locator("#secret").fill("example-secret-do-not-submit");
+  await screen.getByRole("button", "Open JSON in Durablehooks").tap();
+  await expect(screen.getByRole("heading", "Activity")).toBeVisible();
+  expect(await page.locator("#raw-0").textContent()).toBe('{"amount":4201}');
+  expect(
+    await browser.evaluate(() =>
+      document.documentElement.outerHTML.includes(
+        "example-secret-do-not-submit",
+      ),
+    ),
+  ).toBe(false);
+});
+
+test("Try opens Activity directly, receives examples and resumes the same URL", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await app.open("/");
+  const enter = () => screen.getByRole("button", "Try Durablehooks").tap();
+  await enter();
+  await expect(browser).toHaveURL("/inbox/workspace");
+  const capture = () =>
+    browser.evaluate(
+      () => document.querySelector("#capture")?.textContent ?? "",
+    );
+  const url = await capture();
+  expect(url.includes("/try/")).toBe(true);
+  await expect(screen.getByText("Receive your first webhook")).toBeVisible();
+  await screen.getByRole("button", "Send example webhook").tap();
+  await expect(screen.getByText("invoice.paid", { exact: true })).toBeVisible();
+  await expect(screen.getByText("· 0 of 20 requests")).toBeVisible();
+  await expect(screen.getByText("Now try your own webhook")).toBeVisible();
+  await expect(screen.getByRole("button", "Copy for agent")).toBeVisible();
+  expect(
+    (await fetch(url, { method: "POST", body: "my own webhook" })).status,
+  ).toBe(200);
+  await expect(
+    screen.getByText("my own webhook", { exact: true }),
+  ).toBeVisible();
+  await expect(screen.getByText("· 1 of 20 requests")).toBeVisible();
+  await expect(screen.getByText("Now try your own webhook")).not.toBeVisible();
+  await app.open("/");
+  await enter();
+  await expect(
+    screen.getByText("my own webhook", { exact: true }),
+  ).toBeVisible();
+  expect((await capture()) === url).toBe(true);
+  await screen.getByRole("link", "CLI & agents").tap();
+  await expect(screen.getByRole("button", "Copy cURL")).toBeVisible();
+});
+
 test("a visitor receives a provider POST in a private inbox without signing in", async ({
   app,
   screen,

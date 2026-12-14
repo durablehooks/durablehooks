@@ -20,6 +20,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   caches or instruments captures. CLI readers are stored per API. Neither
   grants tenant access. Only UTF-8 test bodies, content type and time are
   kept, for at most an hour, with no delivery or replay.
+  The temporary Activity screen at `/inbox/workspace` uses the same cookie.
+  Only its reader can record a labelled JSON example. Its separate limit is
+  20 per inbox. Automatic claims require a matching Keep action in this tab
+  and one environment. They use the same authenticated claim endpoint.
+  No example can be forwarded, even during a claim. A CLI reader can issue
+  a one-time pairing code for the browser. Only a digest and sealed reader
+  reach storage. Redemption checks expiry and consumes the code under the
+  inbox lock. A replacement code invalidates its predecessor.
   To keep a browser URL, `POST /inbox/claim` needs that same reader,
   the displayed digest, the matching web origin and a signed-in session.
   A CLI claim without an Origin requires a bearer session and no cookies.

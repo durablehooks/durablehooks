@@ -25,27 +25,40 @@ export const ActivitySwitch = <M>(h: Html.H<M>, route: ActivityRoute) => {
         : route.search.origin
           ? "incoming"
           : undefined;
-  const link = (tag: "Requests" | "Deliveries", text: string) =>
-    SegmentedLink(h, {
-      current: route._tag === tag,
-      href: href(
-        route._tag === tag
-          ? route
-          : tag === "Requests"
-            ? AppRoute.Requests({
-                params,
-                search: { since, request, origin: direction },
-              })
-            : AppRoute.Deliveries({
-                params,
-                search: { since, request, direction },
-              }),
-      ),
-    })
-      .attr("aria-current", route._tag === tag ? "page" : undefined)
+  const link = (tag: "Requests" | "Deliveries") =>
+    href(
+      route._tag === tag
+        ? route
+        : tag === "Requests"
+          ? AppRoute.Requests({
+              params,
+              search: { since, request, origin: direction },
+            })
+          : AppRoute.Deliveries({
+              params,
+              search: { since, request, direction },
+            }),
+    );
+  return ActivityTabs(
+    h,
+    route._tag === "Deliveries",
+    link("Requests"),
+    link("Deliveries"),
+  );
+};
+
+export const ActivityTabs = <M>(
+  h: Html.H<M>,
+  deliveries: boolean,
+  eventsHref: string,
+  deliveriesHref: string,
+) => {
+  const tab = (current: boolean, url: string, text: string) =>
+    SegmentedLink(h, { current, href: url })
+      .attr("aria-current", current ? "page" : undefined)
       .children(text);
   return Segmented(h, { label: "Group activity by" }).children(
-    link("Requests", "Events"),
-    link("Deliveries", "Deliveries"),
+    tab(!deliveries, eventsHref, "Events"),
+    tab(deliveries, deliveriesHref, "Deliveries"),
   );
 };

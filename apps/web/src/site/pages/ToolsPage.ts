@@ -207,7 +207,13 @@ export const ToolsPage = Html.component({
               Actions(h).children(
                 action("copy-payload", "Copy payload"),
                 action("change", "Change one byte"),
+                action("workspace", "Open JSON in Durablehooks"),
               ),
+              h.p
+                .class(note)
+                .children(
+                  "Opening a temporary workspace sends the test JSON and event name to Durablehooks. Files, keys and signatures stay here.",
+                ),
               BodyExport(h, "payload", true, generator),
               h.details.class(cn("space-y-3 text-sm")).children(
                 h.summary

@@ -71,13 +71,17 @@ export const initialize = Effect.gen(function* () {
   const inbox = Option.isSome(found) ? found.value : yield* create(api.url);
   yield* show(
     Summary,
-    { url: inbox.url, expires: inbox.expires, count: inbox.requests.length },
+    {
+      url: inbox.url,
+      expires: inbox.expires,
+      count: Guest.requestCount(inbox.requests),
+    },
     (value) => value.url,
   );
   if (!(yield* dh).json) {
     yield* Console.error(
       "Paste this URL into your service’s webhook settings and send a test event.\n" +
-        inbox.requests.length +
+        Guest.requestCount(inbox.requests) +
         "/" +
         Guest.maxRequests +
         " requests · expires " +
@@ -99,7 +103,7 @@ export const inspect = Effect.gen(function* () {
   yield* show(Guest.Inbox, found.value, (inbox) =>
     [
       inbox.url,
-      inbox.requests.length +
+      Guest.requestCount(inbox.requests) +
         "/" +
         Guest.maxRequests +
         " requests · expires " +
@@ -160,5 +164,32 @@ export const keep = Effect.fn("GuestInbox.keep")(function* (guest: boolean) {
       "Kept as " +
       source +
       ". Previous test requests remain private and expire on schedule.",
+  );
+});
+
+/** Only an interactive terminal may expose the short-lived reader exchange. */
+export const pair = Effect.fn("GuestInbox.pair")(function* () {
+  if ((yield* dh).json || !process.stdout.isTTY)
+    return yield* problem(
+      "Run dh inbox --pair in an interactive terminal without --json.",
+    );
+  const { api } = yield* target;
+  const token = (yield* Credentials.load).inboxes?.[api.url];
+  if (!token) return yield* problem("Run dh init receive first.");
+  const response = yield* request(
+    HttpClientRequest.post(api.url + Guest.pairPath).pipe(
+      HttpClientRequest.bearerToken(token),
+    ),
+  );
+  if (response.status !== 200)
+    return yield* problem(
+      "No active temporary inbox. Run dh init receive first.",
+    );
+  const result = yield* Schema.decodeUnknownEffect(Guest.Pair)(
+    yield* response.json,
+  );
+  yield* Console.log(
+    "Open CLI & agents in your temporary dashboard and enter this code. It grants access to private requests once and expires in five minutes.\n" +
+      result.code,
   );
 });

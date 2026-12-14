@@ -284,7 +284,7 @@ export const render = (
               tool,
               tool === "tester"
                 ? Head.quickstartScriptTag
-                : '<script defer src="/assets/tools.js"></script>',
+                : '<script type="module" src="/assets/tools.js"></script>',
               metaTags(
                 {
                   path: page.path,
