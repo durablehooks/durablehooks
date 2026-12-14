@@ -23,6 +23,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { Schema } from "effect";
 import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,6 +165,20 @@ describe.skipIf(skipped)("the package npm would install", () => {
     expect(
       await readFile(join(at, "skills/durablehooks/SKILL.md"), "utf8"),
     ).toContain("dh mcp --dev");
+    const skill = join(at, "skills/test-webhooks");
+    const entry = await readFile(join(skill, "SKILL.md"), "utf8");
+    expect(entry).toStartWith("---\nname: test-webhooks\n");
+    expect(entry).toContain("dh mcp --dev");
+    expect(await readFile(join(skill, "agents/openai.yaml"), "utf8")).toContain(
+      "$test-webhooks",
+    );
+    for (const [, reference] of entry.matchAll(/\]\((references\/[^)]+)\)/g)) {
+      expect(await readFile(join(skill, reference ?? ""), "utf8")).toBeTruthy();
+    }
+    expect((await readdir(join(at, "skills"))).sort()).toEqual([
+      "durablehooks",
+      "test-webhooks",
+    ]);
     const manifest = JSON.parse(
       await readFile(join(at, "package.json"), "utf8"),
     ) as Record<string, unknown>;
@@ -246,6 +261,19 @@ describe.skipIf(skipped)("the package npm would install", () => {
     let raw = "";
     let key = "";
     const statuses: Array<number> = [];
+    const creditedEvents = new Set<string>();
+    const credits: string[] = [];
+    const readInvoice = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          id: Schema.NonEmptyString,
+          data: Schema.Struct({
+            object: Schema.Struct({ id: Schema.NonEmptyString }),
+          }),
+        }),
+      ),
+    );
+    const bodies: string[] = [];
     // Every request is checked as a Stripe handler would, so a tampered
     // body is refused. The accepted one is kept to check its signature.
     const handler = Bun.serve({
@@ -259,7 +287,13 @@ describe.skipIf(skipped)("the package npm would install", () => {
           .update(time + "." + body)
           .digest("hex");
         const valid = header === "t=" + time + ",v1=" + mac;
+        bodies.push(body);
         if (valid) {
+          const invoice = readInvoice(body);
+          if (!creditedEvents.has(invoice.id)) {
+            creditedEvents.add(invoice.id);
+            credits.push(invoice.data.object.id);
+          }
           signature = header;
           raw = body;
         }
@@ -299,7 +333,7 @@ describe.skipIf(skipped)("the package npm would install", () => {
         env,
       );
       expect(second.code, second.stderr).toBe(0);
-      const input =
+      const messages = (...calls: ReadonlyArray<object>) =>
         [
           {
             id: 1,
@@ -311,35 +345,38 @@ describe.skipIf(skipped)("the package npm would install", () => {
             },
           },
           { method: "notifications/initialized" },
-          { id: 2, method: "tools/list", params: {} },
-          {
-            id: 5,
-            method: "tools/call",
-            params: { name: "list_targets", arguments: {} },
-          },
-          {
-            id: 3,
-            method: "tools/call",
-            params: {
-              name: "trigger_event",
-              arguments: { source: "stripe", event: "invoice.paid" },
-            },
-          },
-          {
-            id: 4,
-            method: "tools/call",
-            params: {
-              name: "trigger_event",
-              arguments: {
-                source: "stripe",
-                event: "invoice.paid",
-                fault: "tampered",
-              },
-            },
-          },
+          ...calls,
         ]
           .map((message) => JSON.stringify({ jsonrpc: "2.0", ...message }))
           .join("\n") + "\n";
+      const input = messages(
+        { id: 2, method: "tools/list", params: {} },
+        {
+          id: 5,
+          method: "tools/call",
+          params: { name: "list_targets", arguments: {} },
+        },
+        {
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "trigger_event",
+            arguments: { source: "stripe", event: "invoice.paid" },
+          },
+        },
+        {
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "trigger_event",
+            arguments: {
+              source: "stripe",
+              event: "invoice.paid",
+              fault: "tampered",
+            },
+          },
+        },
+      );
       const result = await run(
         [join(project, "node_modules", ".bin", "dh"), "mcp", "--dev"],
         { cwd: project, input, env },
@@ -372,6 +409,78 @@ describe.skipIf(skipped)("the package npm would install", () => {
       expect(result.stdout + result.stderr).not.toContain(key);
       expect(result.stdout + result.stderr).not.toContain("private response");
       expect(result.stdout + result.stderr).not.toContain(raw);
+
+      // A new event in a clean ledger. Count credits independently of the
+      // transport result, which cannot tell whether our handler deduplicates.
+      bodies.length = 0;
+      statuses.length = 0;
+      credits.length = 0;
+      creditedEvents.clear();
+      const check = await run(
+        [join(project, "node_modules", ".bin", "dh"), "mcp", "--dev"],
+        {
+          cwd: project,
+          input: messages({
+            id: 6,
+            method: "tools/call",
+            params: {
+              name: "test_webhook",
+              arguments: { source: "stripe", event: "invoice.paid" },
+            },
+          }),
+          env,
+        },
+      );
+      expect(check.code, check.stderr).toBe(0);
+      expect(statuses).toEqual([201, 201, 401]);
+      expect(bodies).toEqual([raw, raw, raw + "\n"]);
+      expect(credits).toEqual([readInvoice(raw).data.object.id]);
+      expect(check.stdout).toContain('"applicationEffects":"unverified"');
+      expect(check.stdout).toContain('"status":201');
+      expect(check.stdout).toContain('"status":401');
+      for (const sensitive of [
+        key,
+        raw,
+        signature ?? "",
+        "private response",
+        ...credits,
+      ])
+        expect(check.stdout + check.stderr).not.toContain(sensitive);
+
+      // Follow the skill's standalone, offline CLI fallback too. Reusing
+      // the file keeps even the fixture timestamps identical.
+      const sample = await installed(
+        "dh",
+        ["example", "stripe", "invoice.paid", "--json"],
+        env,
+      );
+      expect(sample.code, sample.stderr).toBe(0);
+      const file = join(directory, "event.json");
+      await writeFile(file, sample.stdout);
+      const trigger = [
+        "trigger",
+        "stripe",
+        "invoice.paid",
+        "--dev",
+        "--data",
+        "@" + file,
+        "--json",
+      ];
+      const control = await installed("dh", trigger, env);
+      expect(control.code, control.stderr).toBe(0);
+      expect(credits).toHaveLength(2);
+      const duplicate = await installed("dh", trigger, env);
+      expect(duplicate.code, duplicate.stderr).toBe(0);
+      expect(credits).toHaveLength(2);
+      const changed = await installed(
+        "dh",
+        [...trigger, "--fault", "tampered"],
+        env,
+      );
+      expect(changed.code, changed.stderr).toBe(0);
+      expect(statuses.slice(3)).toEqual([201, 201, 401]);
+      expect(credits).toHaveLength(2);
+      expect(credits[1]).toBe(readInvoice(sample.stdout).data.object.id);
     } finally {
       await handler.stop(true);
       await installed("dh", ["dev", "--stop"], env);

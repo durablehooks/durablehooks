@@ -2,6 +2,8 @@
 name: verify-change
 description: >-
   Choose and run focused Durablehooks checks for a diff, including integration files, end-to-end journeys and manual checks.
+metadata:
+  internal: "true"
 ---
 
 # Verify a change

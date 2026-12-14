@@ -13,6 +13,14 @@ Durablehooks is a webhook platform for developers. Test signed events on
 localhost with the open-source CLI, then run the same handler in production
 with managed delivery or a self-hosted deployment.
 
+The public `test-webhooks` skill exercises a loopback handler with synthetic
+events, without sign-in. A duplicate test needs evidence of one business
+effect. Agent access to hosted data is a separate choice. The dashboard's
+`/mcp` endpoint grants summaries for one environment by default. Each write
+capability needs an OAuth scope, client confirmation and single-use human
+approval. [Connected apps](authorization.md#hosted-mcp) keeps this access
+revocable. The CLI's stdio servers remain available.
+
 Before writing a handler, a developer can capture real test requests in
 a temporary inbox from `/start` or `npx durablehooks init receive`. It has a
 write-only URL and a private browser or CLI reader, expires after one hour

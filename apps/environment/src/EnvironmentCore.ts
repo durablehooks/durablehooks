@@ -255,7 +255,11 @@ import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Notices } from "@durablehooks/notices/application/Notices";
-import { Routing } from "@durablehooks/routing/application/Routing";
+import {
+  Routing,
+  checkVersion,
+} from "@durablehooks/routing/application/Routing";
+import type { RoutingAhead } from "@durablehooks/routing/application/RoutingAhead";
 import {
   DestinationName,
   SourceName,
@@ -862,6 +866,11 @@ export const make = (options: Options) =>
       webSocketError: (_socket: Socket, _error: unknown) => Effect.void,
       alarm: () => alarm.clear,
       presence: () => gone,
+      reviewedPublish: () => gone,
+      reviewedTestEvent: () => gone,
+      reviewedReplay: () => gone,
+      reviewedSubscribe: () => gone,
+      reviewedConnect: () => gone,
       publish: (_environmentId: unknown, _input: unknown) => gone,
       receive: (_input: unknown) => gone,
       verifyRequest: (_environmentId: unknown, _id: unknown, _by: unknown) =>
@@ -1615,7 +1624,11 @@ export const make = (options: Options) =>
      */
     const receiveIncoming = (
       incoming: IncomingRequest,
-      options: { readonly test: boolean; readonly receivedAt: DateTime.Utc },
+      options: {
+        readonly test: boolean;
+        readonly receivedAt: DateTime.Utc;
+        readonly expectedVersion?: number | undefined;
+      },
     ) =>
       Effect.gen(function* () {
         yield* rememberId(incoming.environmentId);
@@ -1623,6 +1636,7 @@ export const make = (options: Options) =>
         // answer, taken as it stands now. Who sends each delivery is
         // fixed with it; where it goes is read again when it is sent.
         const { definition, version } = yield* routing.current;
+        yield* checkVersion(version, options.expectedVersion);
         const named = sourceOf(incoming.path);
         const source = Option.getOrNull(named);
         // How routing says the source is verified, if it does.
@@ -1650,6 +1664,13 @@ export const make = (options: Options) =>
         // Reauthorize the original ID after verification, just before storage.
         if (!(yield* admitted(incoming.environmentId))) return yield* gone;
         if (purged) return yield* gone;
+        // Both signature verification and directory access can yield to a
+        // routing change. A reviewed test must still refer to the same route.
+        if (options.expectedVersion !== undefined)
+          yield* checkVersion(
+            (yield* routing.current).version,
+            options.expectedVersion,
+          );
         const received = yield* requests.receive({
           ...incoming,
           source,
@@ -1721,7 +1742,7 @@ export const make = (options: Options) =>
           ),
       );
 
-    return {
+    const handlers = {
       // The runtime's handlers for the relay socket, which only the runtime
       // calls. Not type-checked against anything: see `RelaySockets.ts`.
       fetch: Effect.gen(function* () {
@@ -1850,7 +1871,12 @@ export const make = (options: Options) =>
             Effect.flatMap(encodeMeterHours),
           ),
         ),
-      publish: (environmentId: unknown, input: unknown, route?: unknown) =>
+      publish: (
+        expectedVersion: number | undefined,
+        environmentId: unknown,
+        input: unknown,
+        route?: unknown,
+      ) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -1864,6 +1890,7 @@ export const make = (options: Options) =>
                   : yield* decode(RouteOrigin)(route);
               const { definition, endpointGenerations, version } =
                 yield* routing.current;
+              yield* checkVersion(version, expectedVersion);
               // New subscribers never inherit a transformation that was
               // already queued when they joined, including reused names.
               const matching = definition
@@ -1974,7 +2001,7 @@ export const make = (options: Options) =>
               const received = yield* receiveIncoming(incoming, {
                 test: false,
                 receivedAt: yield* DateTime.now,
-              });
+              }).pipe(Effect.catchTag("RoutingAhead", Effect.die));
               return yield* encodeReceived(received);
             }),
           ),
@@ -2025,7 +2052,11 @@ export const make = (options: Options) =>
       // A test event: signed with the source's own secret, then received
       // exactly as a webhook from ingest is, marked as a test. Its answer
       // is what was received, never the headers it was signed with.
-      testEvent: (environmentId: unknown, input: unknown) =>
+      testEvent: (
+        expectedVersion: number | undefined,
+        environmentId: unknown,
+        input: unknown,
+      ) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -2045,7 +2076,8 @@ export const make = (options: Options) =>
                   ),
                 );
               const receivedAt = yield* DateTime.now;
-              const { definition } = yield* routing.current;
+              const { definition, version } = yield* routing.current;
+              yield* checkVersion(version, expectedVersion);
               const signed = yield* testEvents.sign({
                 environmentId: own,
                 source,
@@ -2072,7 +2104,7 @@ export const make = (options: Options) =>
                   headers: signed.headers,
                   body: signed.body,
                 },
-                { test: true, receivedAt },
+                { test: true, receivedAt, expectedVersion },
               ).pipe(
                 // Never for a test event, which the terms do not refuse:
                 // the call does not say them.
@@ -2190,10 +2222,23 @@ export const make = (options: Options) =>
             ),
           ),
         ),
-      replayDelivery: (id: unknown, by: unknown) =>
+      replayDelivery: (
+        expectedVersion: number | undefined,
+        id: unknown,
+        by: unknown,
+      ) =>
         published(
           refuseIfPurged(
             Effect.all([decodeDeliveryId(id), decodeBy(by)]).pipe(
+              Effect.tap(() =>
+                expectedVersion === undefined
+                  ? Effect.void
+                  : routing.current.pipe(
+                      Effect.flatMap(({ version }) =>
+                        checkVersion(version, expectedVersion),
+                      ),
+                    ),
+              ),
               Effect.flatMap(([delivery, asked]) =>
                 replays.replay(delivery, asked),
               ),
@@ -2311,7 +2356,12 @@ export const make = (options: Options) =>
             ),
           ),
         ),
-      subscribe: (environmentId: unknown, input: unknown, by: unknown) =>
+      subscribe: (
+        expectedVersion: number | undefined,
+        environmentId: unknown,
+        input: unknown,
+        by: unknown,
+      ) =>
         published(
           refuseIfPurged(
             Effect.gen(function* () {
@@ -2323,12 +2373,17 @@ export const make = (options: Options) =>
                   id,
                   yield* decode(Subscription)(input),
                   yield* decodeText(by),
+                  expectedVersion,
                 ),
               );
             }),
           ),
         ),
-      connectDestination: (environmentId: unknown, input: unknown) =>
+      connectDestination: (
+        expectedVersion: number | undefined,
+        environmentId: unknown,
+        input: unknown,
+      ) =>
         published(
           refuseIfPurged(
             Effect.all({
@@ -2337,7 +2392,11 @@ export const make = (options: Options) =>
             }).pipe(
               Effect.tap(({ environmentId: id }) => rememberId(id)),
               Effect.flatMap(({ environmentId: id, input: asked }) =>
-                routing.connect({ environmentId: id, ...asked }),
+                routing.connect({
+                  environmentId: id,
+                  ...asked,
+                  expectedVersion,
+                }),
               ),
               Effect.flatMap(encodeRouting),
             ),
@@ -2530,5 +2589,40 @@ export const make = (options: Options) =>
             );
           }),
         ),
+    };
+
+    // Ordinary calls do not carry a review and cannot be stale. Decode the
+    // explicit version before any reviewed call reaches its use case.
+    const ordinary =
+      <A extends readonly unknown[], B, E>(
+        run: (
+          version: number | undefined,
+          ...args: A
+        ) => Effect.Effect<B, E | RoutingAhead>,
+      ) =>
+      (...args: A) =>
+        run(undefined, ...args).pipe(
+          Effect.catchTag("RoutingAhead", Effect.die),
+        );
+    const reviewed =
+      <A extends readonly unknown[], B, E>(
+        run: (version: number | undefined, ...args: A) => Effect.Effect<B, E>,
+      ) =>
+      (value: unknown, ...args: A) =>
+        decode(Schema.Int)(value).pipe(
+          Effect.flatMap((version) => run(version, ...args)),
+        );
+    return {
+      ...handlers,
+      publish: ordinary(handlers.publish),
+      replayDelivery: ordinary(handlers.replayDelivery),
+      testEvent: ordinary(handlers.testEvent),
+      subscribe: ordinary(handlers.subscribe),
+      connectDestination: ordinary(handlers.connectDestination),
+      reviewedPublish: reviewed(handlers.publish),
+      reviewedReplay: reviewed(handlers.replayDelivery),
+      reviewedTestEvent: reviewed(handlers.testEvent),
+      reviewedSubscribe: reviewed(handlers.subscribe),
+      reviewedConnect: reviewed(handlers.connectDestination),
     };
   });

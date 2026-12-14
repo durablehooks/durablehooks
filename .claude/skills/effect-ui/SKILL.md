@@ -2,6 +2,8 @@
 name: effect-ui
 description: >-
   Build, debug or review Durablehooks Effect UI screens, including dashboard and control plane checks with the devtools.
+metadata:
+  internal: "true"
 ---
 
 # Effect UI screen work

@@ -151,6 +151,7 @@ export const lanes = {
   hosted: {
     files: [
       "hosted.test.ts",
+      "mcp.test.ts",
       "admin.test.ts",
       "admin-tenants.test.ts",
       "admin-environments.test.ts",
@@ -173,6 +174,8 @@ export const lanes = {
         // `admin-tenants.test.ts`'s operator, shown as configured
         "operator@admin-tenants.example.test",
         // `hosted.test.ts`, written in any case
+        person("mcp", "owner"),
+        person("mcp", "reader"),
         "Owner@Example.com",
         "Newcomer@Example.com",
         "Teammate@Example.com",

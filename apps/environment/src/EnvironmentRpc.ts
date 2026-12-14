@@ -282,7 +282,24 @@ type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
   RuntimeContext
 >;
 
+/** Separate RPC names are intentional. During rollout an older object must
+ * refuse a reviewed call rather than silently ignoring an extra argument. */
+type Reviewed<F> = F extends (
+  ...args: infer Args
+) => Effect.Effect<infer A, infer E, infer R>
+  ? (
+      expectedVersion: number,
+      ...args: Args
+    ) => Effect.Effect<A, E | RoutingAhead, R>
+  : never;
+
 export interface EnvironmentRpc {
+  readonly reviewedPublish: Reviewed<EnvironmentRpc["publish"]>;
+  readonly reviewedTestEvent: Reviewed<EnvironmentRpc["testEvent"]>;
+  readonly reviewedReplay: Reviewed<EnvironmentRpc["replayDelivery"]>;
+  readonly reviewedSubscribe: Reviewed<EnvironmentRpc["subscribe"]>;
+  readonly reviewedConnect: Reviewed<EnvironmentRpc["connectDestination"]>;
+
   /**
    * Stores one incoming webhook, with a delivery for every destination the
    * environment's routing connects its source to. If routing says how the

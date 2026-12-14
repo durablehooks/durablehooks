@@ -72,6 +72,9 @@ Listing.test.ts` and `Retention.test.ts`; `deliver.test.ts`
   a purge; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments, saved views and
   `dh login`;
+  `mcp.test.ts` exercises the OAuth browser handoff, scoped tool access,
+  one-use write approval and revocation through the web and API Workers.
+  The tool catalog runs against the object harness in `apps/api/test/McpTools.test.ts`.
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
   signing in; `invitations.test.ts` is invitations on such a stack (a

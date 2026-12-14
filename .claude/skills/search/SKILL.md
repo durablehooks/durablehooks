@@ -2,6 +2,8 @@
 name: search
 description: Keep the public site and docs findable by search engines and answer engines (Google, ChatGPT, Claude, Perplexity, coding agents), for the tasks people would use Durablehooks for, such as handling Stripe webhooks. Audits what is published against the code and against what people ask, and says what to add, edit and remove, then does what the person picks as one PR. Use as /search, optionally with a mode (audit, new, refresh PAGE, write TOPIC), only on explicit request.
 disable-model-invocation: true
+metadata:
+  internal: "true"
 ---
 
 # Search

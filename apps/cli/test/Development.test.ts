@@ -542,12 +542,13 @@ test("the local MCP server lists and sends to each selected target", async () =>
   const root = join(base, "app");
   await mkdir(root);
   const paths: string[] = [];
+  let responseStatus = 200;
   const handler = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
       paths.push(new URL(request.url).pathname);
-      return new Response("private response", { status: 200 });
+      return new Response("private response", { status: responseStatus });
     },
   });
   const dh = cli(join(base, "config"), "http://127.0.0.1:1");
@@ -601,6 +602,12 @@ test("the local MCP server lists and sends to each selected target", async () =>
       call(4, "trigger_event", { source: "analytics", data: "{}" }),
       call(5, "trigger_event", { source: "polar", data: "{}" }),
     ]);
+    const refused = await session([
+      call(8, "test_webhook", { source: "analytics", event: "invoice.paid" }),
+      call(9, "test_webhook", { source: "stripe", event: "unlisted" }),
+    ]);
+    expect(refused.get(8)).toContain("built-in");
+    expect(refused.get(9)).toContain("built-in");
     expect(sent.get(2)).toContain("analytics");
     expect(sent.get(2)).toContain(address + "/stripe");
     expect(sent.get(2)).toContain("signingKeyFile");
@@ -617,6 +624,13 @@ test("the local MCP server lists and sends to each selected target", async () =>
     expect(read.get(7)).toContain('\\"status\\":200');
     expect(paths).toHaveLength(3);
     expect(paths.at(-1)).toBe("/analytics");
+    responseStatus = 500;
+    const stopped = await session([
+      call(10, "test_webhook", { source: "stripe", event: "invoice.paid" }),
+    ]);
+    expect(stopped.get(10)).toContain('"tampered":null');
+    expect(stopped.get(10)).toContain('"status":500');
+    expect(paths).toHaveLength(4);
   } finally {
     await handler.stop(true);
     await rm(base, { recursive: true, force: true });

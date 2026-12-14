@@ -27,6 +27,23 @@ import type { DestinationNotFound } from "./DestinationNotFound.ts";
 import { RoutingAhead } from "./RoutingAhead.ts";
 import { RoutingRepository } from "./RoutingRepository.ts";
 
+/** A reviewed addition cannot silently move to the next routing version
+ * when a compare-and-swap loses to a concurrent edit. */
+export const checkVersion = (
+  version: number,
+  expectedVersion: number | undefined,
+) =>
+  expectedVersion !== undefined && expectedVersion !== version
+    ? Effect.fail(
+        new RoutingAhead({
+          version,
+          destinations: [],
+          connections: [],
+          message: "Routing changed. Preview again.",
+        }),
+      )
+    : Effect.void;
+
 export const ApplyRoutingInput = Schema.Struct({
   environmentId: EnvironmentId,
   definition: RoutingDefinition,
@@ -44,6 +61,7 @@ export type ApplyRoutingInput = typeof ApplyRoutingInput.Type;
 export const ConnectInput = Schema.Struct({
   environmentId: EnvironmentId,
   ...ConnectRequest.fields,
+  expectedVersion: Schema.optional(Schema.Int),
   /** Who asked, as the API labels its caller. */
   by: Schema.String,
 });
@@ -82,14 +100,22 @@ export class Routing extends Context.Service<
       input: ConnectInput,
     ) => Effect.Effect<
       AppliedRouting,
-      DestinationNotFound | DestinationExists | SourceExists | PersistenceError
+      | DestinationNotFound
+      | DestinationExists
+      | SourceExists
+      | RoutingAhead
+      | PersistenceError
     >;
 
     readonly subscribe: (
       environmentId: EnvironmentId,
       subscription: Subscription,
       by: string,
-    ) => Effect.Effect<AppliedRouting, DestinationExists | PersistenceError>;
+      expectedVersion?: number,
+    ) => Effect.Effect<
+      AppliedRouting,
+      DestinationExists | RoutingAhead | PersistenceError
+    >;
 
     /** The routing in force. */
     readonly current: Effect.Effect<AppliedRouting, PersistenceError>;
@@ -176,16 +202,7 @@ export class Routing extends Context.Service<
           Effect.gen(function* () {
             const previous = yield* current;
             // Recheck on every compare-and-swap retry, including forced writes.
-            if (
-              input.expectedVersion !== undefined &&
-              input.expectedVersion !== previous.version
-            )
-              return yield* new RoutingAhead({
-                version: previous.version,
-                destinations: [],
-                connections: [],
-                message: "Routing changed. Preview again.",
-              });
+            yield* checkVersion(previous.version, input.expectedVersion);
             if (input.force !== true) {
               const out = Added.leftOut(previous.added, input.definition);
               if (!Added.isNothing(out)) {
@@ -262,6 +279,7 @@ export class Routing extends Context.Service<
           "Routing.connect",
           Effect.gen(function* () {
             const previous = yield* current;
+            yield* checkVersion(previous.version, input.expectedVersion);
             const result = yield* Effect.fromResult(
               connectTo(previous.definition, request),
             );
@@ -309,12 +327,14 @@ export class Routing extends Context.Service<
         environmentId: EnvironmentId,
         input: Subscription,
         by: string,
+        expectedVersion?: number,
       ) {
         const name = subscriptionName(input);
         return yield* untilWritten(
           "Routing.subscribe",
           Effect.gen(function* () {
             const previous = yield* current;
+            yield* checkVersion(previous.version, expectedVersion);
             const existing = previous.definition.destinations[name];
             if (existing) {
               if (

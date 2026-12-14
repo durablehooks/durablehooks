@@ -51,6 +51,9 @@ test("the Apache distribution replaces hosted wiring and excludes the control pl
     for (const path of [
       "apps/cli/src/main.ts",
       "skills/durablehooks/SKILL.md",
+      "skills/test-webhooks/SKILL.md",
+      "skills/test-webhooks/references/providers.md",
+      "skills/test-webhooks/agents/openai.yaml",
       "apps/web/src/app/main.ts",
       "apps/api/src/ApiWorker.ts",
       "LICENSE",

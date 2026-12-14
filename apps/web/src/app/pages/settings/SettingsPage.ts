@@ -393,6 +393,11 @@ export const SettingsPageNoDeps = Html.component({
                     (each.section !== "usage" || billing !== undefined),
                 )
                 .map(link),
+              place !== null &&
+                SideNavLink(h, { href: "/mcp/apps", current: false })
+                  .attrs({ target: "_blank", rel: "noreferrer" })
+                  .key("connected-apps")
+                  .children("Connected apps"),
               // Get started, once the sidebar no longer lists it.
               SideNavLink(h, {
                 href: href(AppRoute.Setup({ params: route.params })),

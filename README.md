@@ -73,8 +73,33 @@ dh dev --stop
 
 [Local development](https://durablehooks.com/docs/local-development) covers signatures, failure cases and replay.
 [PostHog](examples/posthog/README.md) shows how to use your own event
-shape. Agents can use [the skill](skills/durablehooks/SKILL.md) or
-`dh mcp --dev` in the same working directory.
+shape.
+
+## Test webhooks with a coding agent
+
+Ask Codex or Claude Code to **test my Stripe webhook handler and make sure
+it handles duplicates**. With `dh` installed, add the
+[test-webhooks skill](skills/test-webhooks/SKILL.md) to your project.
+
+```bash
+npx skills add durablehooks/durablehooks/skills/test-webhooks
+```
+
+Use a test database and disable external actions. The skill sends signed
+synthetic events on loopback and checks your app for exactly one business
+action. If it can't inspect the effect, it reports that gap. No account,
+provider credentials or public tunnel required.
+
+[Agent setup](https://durablehooks.com/docs/guides/agents) includes manual
+installation and optional local tools via `dh mcp --dev`. For managed
+delivery and setup see the [Durablehooks skill](skills/durablehooks/SKILL.md).
+
+## Investigate deliveries with hosted MCP
+
+Add `https://durablehooks.com/mcp` to a remote MCP client and sign in.
+Choose one environment and start with delivery summaries. Ask “Why did
+Stripe deliveries fail today?” Each kind of write needs its own permission
+and a separate browser approval. [Connect your agent](https://durablehooks.com/docs/cli/providers#hosted-mcp).
 
 ## What it does
 

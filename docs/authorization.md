@@ -751,3 +751,56 @@ the drain. Investigate persistent jobs in Meter's purge error logs and
 restore the failing dependency. Leave the migration, fences and jobs
 intact. Reverting the API cannot undo revocations, erase retained payloads
 or recall deliveries made during a gap.
+
+## Hosted MCP
+
+The dashboard forwards `/mcp`, its OAuth endpoints and discovery documents
+to the API Worker. They are registered only with sign-in and a configured
+web origin. Public clients register exact HTTPS callbacks or HTTP loopback
+callbacks. Check the displayed callback origin because client names are
+self-declared. The authorization code lasts two minutes and needs S256 PKCE.
+Token exchanges are conditional D1 writes. The access token lasts at most
+15 minutes. Refresh rotates the token and reuse revokes the family.
+
+A grant binds one client, signing session, user, resource and environment
+for an hour, day or 30 days. The MCP resource accepts only its own bearer
+tokens. The ordinary tenant API does not accept them. Each call checks
+the signing session and current environment membership. A grant cannot
+switch environments. Only requested scopes are offered and all writes
+start unchecked. The server filters tool discovery and enforces scopes
+on calls. Read tools return allowlisted fields, excluding raw content,
+addresses, headers and credentials. Treat event metadata as untrusted.
+
+A confirmed write creates a ten-minute proposal, with an encrypted input
+and summary. The random link key stays out of the database. Keep review
+links private. The matching user must open it in a signed-in browser and
+submit the same-origin form. The server rechecks the grant, access and
+scope. Only the first conditional claim can execute. Execution checks the
+routing version, including at the environment object for reviewed mutations.
+A provider connection still needs the separate provider handoff.
+Actual delivery follows the platform's usual dispatch-time routing rules.
+Bulk replay binds exact delivery IDs and can partially succeed. An
+interrupted operation is never automatically retried.
+
+Settings links to `/mcp/apps` for the user's grants, revocation and recent
+activity. Activity lists names, tool, time, environment and status. It
+omits arguments and results. An operation result is available to its grant
+during the original ten-minute window. A later tool call prunes audit rows
+30 days after that window. Environment deletion cascades to grants and
+operations. No local CLI history is imported.
+
+### Distribution and measurement
+
+The public skill lives in `skills/test-webhooks` and in the CLI package.
+Use the repository subpath for skills.sh installation. Direct file copies
+avoid installer analytics. The root `server.json` describes the hosted
+server for the official MCP Registry. Publish it separately only after
+the public discovery documents, OAuth redirect and authenticated tool list
+work on the advertised origin. Update its version on subsequent releases.
+
+Use aggregate guide referrals, directory installs and npm downloads as
+discovery signals. Count first successful reads per grant and repeat use
+from hosted activity within its retention window. These are connections,
+not unique developers. Never join them to local projects or collect offline
+test counts, payloads or keys. Exercise the packaged skill in CI for local
+quality evidence.

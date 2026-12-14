@@ -2,6 +2,8 @@
 name: security-review
 description: >-
   Review changes to Durablehooks authorization, operator access, secret handling, destinations or sensitive output for regressions.
+metadata:
+  internal: "true"
 ---
 
 # Review a data boundary

@@ -628,10 +628,11 @@ const attempt = Effect.fn("Development.attempt")(function* (
 const runPinned = Effect.fn("Development.runPinned")(function* (
   project: Project,
   initial: Entry | string,
-  count: number,
+  copies: number | "check-duplicate",
   showAnswer: boolean,
-  plain = false,
+  plain: boolean = false,
 ) {
+  const count = copies === "check-duplicate" ? 2 : copies;
   const reserve = Effect.acquireUseRelease(
     HistoryLock.acquire(project.folder),
     () =>
@@ -664,6 +665,7 @@ const runPinned = Effect.fn("Development.runPinned")(function* (
           );
           current = done.entry;
           answer = done.answer;
+          if (copies === "check-duplicate" && !current.ok) break;
         }
         return { summary: summary(current, plain), answer };
       }),
@@ -759,6 +761,45 @@ export const sendShowing = Effect.fn("Development.sendShowing")(function* (
 });
 export const send = (input: Input, active?: Project) =>
   Effect.map(sendShowing(input, active, false), (run) => run.summary);
+// Reuse the built event and its challenge headers across all three sends.
+// Only the signature timestamp may change. Stop if the control failed so
+// an ambiguous response doesn't lead to a second side effect.
+export const testWebhook = Effect.fn("Development.testWebhook")(function* (
+  source: string,
+  event: string,
+) {
+  const project = yield* required;
+  const active = yield* bind(project, source);
+  const preset = active.session.preset;
+  if (
+    !preset ||
+    Presets.resolve(preset).pattern !== "hmac" ||
+    !Fixtures.hasBuiltin(active, event)
+  )
+    return yield* problem(
+      "Choose a built-in event for a source that signs the body. Check list_targets and list_events.",
+    );
+  const entry = yield* prepareEntry(project, { source, event });
+  const { summary: signed } = yield* runPinned(
+    project,
+    entry,
+    "check-duplicate",
+    false,
+  );
+  const tampered = signed.ok
+    ? (yield* runPinned(
+        project,
+        { ...entry, id: "dev_" + randomUUID(), fault: "tampered" },
+        1,
+        false,
+      )).summary
+    : null;
+  return {
+    signed,
+    tampered,
+    applicationEffects: "unverified" as const,
+  };
+});
 export const runScenario = Effect.fn("Development.runScenario")(function* (
   source: string,
   name: string,
