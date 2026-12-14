@@ -158,9 +158,9 @@ export const hero = {
 } as const;
 
 export const toolsHead = {
-  title: "Free webhook tester · Durablehooks",
+  title: "Free webhook tools · Durablehooks",
   description:
-    "Get a temporary webhook URL, send a test event and inspect the request body and content type without creating an account.",
+    "Inspect incoming webhooks, generate sample events and verify Stripe, GitHub and Shopify signatures without an account.",
 } as const;
 
 export const toolPages = {
@@ -168,8 +168,8 @@ export const toolPages = {
     ...toolsHead,
     path: "/tools",
     label: "Tester",
-    heading: "Webhook tester",
-    lede: "Send a test event to a temporary URL and inspect the request. Anyone with the URL can post. Use sample data only.",
+    heading: "Webhook tools",
+    lede: "Capture a request or try a signed example. No account required.",
   },
   generator: {
     path: "/tools/payload-generator",
@@ -177,8 +177,8 @@ export const toolPages = {
     heading: "Webhook payload generator",
     title: "Webhook payload generator · Durablehooks",
     description:
-      "Generate example GitHub and Shopify requests with matching test signatures.",
-    lede: "Start with a signed example. Choose a provider and generate a new body to try another event.",
+      "Generate example Stripe, GitHub and Shopify requests with matching test signatures.",
+    lede: "Choose an event, edit the JSON and try it against your local handler.",
   },
   verifier: {
     path: "/tools/signature-verifier",
@@ -186,8 +186,8 @@ export const toolPages = {
     heading: "Webhook signature verifier",
     title: "Webhook signature verifier · Durablehooks",
     description:
-      "Check a GitHub or Shopify signature against the exact request body in your browser.",
-    lede: "Paste a test body, secret and signature. Check the original request, then change one byte and try again.",
+      "Check a Stripe, GitHub or Shopify signature against the exact request body in your browser.",
+    lede: "Check the exact request body against the signature from your provider.",
   },
 } as const;
 

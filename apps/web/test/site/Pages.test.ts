@@ -183,9 +183,9 @@ describe("every page", () => {
       expect(scripts).toEqual(
         /^\/(docs|blog|compare)(?:\/|$)/.test(path)
           ? ['<script defer src="/assets/docs.js"></script>']
-          : path.startsWith("/tools")
+          : path.startsWith("/tools/")
             ? ['<script defer src="/assets/tools.js"></script>']
-            : path === "/" || path === "/start"
+            : path === "/" || path === "/start" || path === "/tools"
               ? ['<script defer src="/assets/quickstart.js"></script>']
               : [],
       );
@@ -933,4 +933,29 @@ test("only configured pages offer analytics and privacy always has the preferenc
   }
   expect(enabled.pages.get("/privacy")).toContain('id="analytics-choice"');
   expect(enabled.notFound).not.toContain("siteAnalytics.js");
+});
+
+test("the tools directory offers all three tasks without loading the verifier", () => {
+  const directory = rendered.pages.get("/tools") ?? "";
+  expect(directory).toContain("Request inspector");
+  expect(directory).toContain('action="/inbox"');
+  expect(directory).toContain('href="/tools/payload-generator"');
+  expect(directory).toContain('href="/tools/signature-verifier"');
+  expect(directory).toContain("32 KiB");
+  expect(directory).not.toContain("tools.js");
+});
+
+test("the tools link to the coding agent guide and offer a readable local task", () => {
+  for (const path of [
+    "/tools",
+    "/tools/payload-generator",
+    "/tools/signature-verifier",
+  ]) {
+    const html = rendered.pages.get(path) ?? "";
+    expect(html).toContain('href="/docs/guides/agents"');
+    expect(html).toContain("Copy agent prompt");
+    expect(html).toContain("Read the prompt");
+    expect(html).toContain("dh trigger");
+    expect(html).toContain("--dev");
+  }
 });

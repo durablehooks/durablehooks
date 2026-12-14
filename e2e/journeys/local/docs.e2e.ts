@@ -417,7 +417,7 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
   const result = screen.getByRole("status");
   for (const example of [
     {
-      provider: "github",
+      provider: "GitHub",
       header: "X-Hub-Signature-256",
       key: "It's a Secret to Everybody",
       body: "Hello, World!",
@@ -425,14 +425,14 @@ test("verify GitHub and Shopify examples locally and catch a changed body", asyn
         "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
     },
     {
-      provider: "shopify",
+      provider: "Shopify",
       header: "X-Shopify-Hmac-Sha256",
       key: "shpss_example_app_secret",
       body: '{"id":820982911946154508,"email":"jon@example.com"}',
       signature: "Pkjpl1OJ9gqYrW1lyJQrFwhMiXeTvMwvcevM3CSeVlg=",
     },
   ]) {
-    await page.getByLabel("Example event").selectOption(example.provider);
+    await screen.getByRole("radio", example.provider).tap();
     await payload.fill(example.body);
     await page.getByLabel("Test signing secret").fill(example.key);
     await page.getByLabel(example.header).fill(example.signature);
@@ -458,7 +458,14 @@ test("generate a payload, verify a signed sample and open the tester from the to
 }) => {
   await app.open("/tools/payload-generator");
   const page = liveSurface(chromium).page();
-  await page.getByLabel("Example event").selectOption("shopify");
+  await screen
+    .getByRole("radio", "invoice.payment_failed", { exact: false })
+    .tap();
+  await expect(screen.getByRole("status")).toContainText("Signature generated");
+  expect(await page.getByLabel("Raw request body").inputValue()).toContain(
+    "invoice.payment_failed",
+  );
+  await screen.getByRole("radio", "Shopify").tap();
   await screen.getByRole("button", "Generate sample").tap();
   expect(await page.getByLabel("Raw request body").inputValue()).toContain(
     '"financial_status": "paid"',
@@ -473,11 +480,146 @@ test("generate a payload, verify a signed sample and open the tester from the to
   expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
     await page.getByLabel("Raw request body").inputValue(),
   );
+  const generated = await page.getByLabel("Raw request body").inputValue();
+  await screen.getByRole("button", "Copy signature value").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature copied");
+  const value = await browser.evaluate(() => navigator.clipboard.readText());
   await screen.getByRole("link", "Signature verifier").tap();
+  await screen.getByRole("radio", "Shopify").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature generated");
+  await page.getByLabel("Raw request body").fill(generated);
+  await page.getByLabel("X-Shopify-Hmac-Sha256").fill(value);
+  await screen.getByRole("button", "Check signature").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature matches");
   await screen.getByRole("button", "Generate sample").tap();
   await expect(screen.getByRole("status")).toContainText("Signature generated");
   await screen.getByRole("button", "Check signature").tap();
   await expect(screen.getByRole("status")).toContainText("Signature matches");
-  await screen.getByRole("link", "Tester").tap();
+  await screen.getByRole("link", "All tools").tap();
   await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
+});
+
+test("Stripe distinguishes stale timestamps from edits to the signed bytes", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/tools/signature-verifier#stripe");
+  const result = screen.getByRole("status");
+  await expect(result).toContainText("Signature matches");
+  await screen.getByRole("radio", "Changed body").tap();
+  await expect(result).toContainText("Signature mismatch");
+  await screen.getByRole("radio", "Expired timestamp").tap();
+  await expect(result).toContainText("Signature matches. Timestamp expired");
+  await screen.getByRole("button", "Check at example arrival time").tap();
+  await expect(result).toContainText("Checked at the supplied arrival time");
+  await screen.getByRole("button", "Change one byte").tap();
+  await expect(result).toContainText("Signature mismatch");
+  const page = liveSurface(chromium).page();
+  await page.getByLabel("Raw request body").fill("keep this body");
+  await page.getByLabel("Test signing secret").fill("keep this test secret");
+  await screen.getByRole("radio", "GitHub").tap();
+  expect(await page.getByLabel("Raw request body").inputValue()).toBe(
+    "keep this body",
+  );
+  expect(await page.getByLabel("Test signing secret").inputValue()).toBe(
+    "keep this test secret",
+  );
+  await expect(result).toContainText("Inputs preserved");
+  await screen.getByRole("button", "Clear").tap();
+  expect(await page.getByLabel("Test signing secret").inputValue()).toBe("");
+  expect(await page.getByLabel("Raw request body").inputValue()).toBe("");
+});
+
+test("inspect and copy the raw body after formatting an untrusted request", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/tools");
+  await screen.getByRole("button", "Get a test URL").tap();
+  await expect(browser).toHaveURL("/inbox");
+  const url = await browser.evaluate(
+    () => document.querySelector("#capture")?.textContent ?? "",
+  );
+  const raw = '{"id":820982911946154508,"text":"<script>test</script>"}\r\n';
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: raw,
+  });
+  expect(response.status).toBe(200);
+  await screen.getByRole("link", "Refresh").tap();
+  await screen.getByRole("button", "Format JSON").tap();
+  await expect(
+    screen.getByText('"id": 820982911946154508', { exact: false }),
+  ).toBeVisible();
+  await liveSurface(chromium)
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  await screen.getByRole("button", "Copy raw body").tap();
+  await expect(screen.getByRole("button", "Copied")).toBeVisible();
+  expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
+    raw,
+  );
+  await screen.getByText("Try with cURL").tap();
+  const command = await browser.evaluate(
+    () => document.querySelector("[data-export] pre")?.textContent ?? "",
+  );
+  expect(command).toContain("--data-binary @body.json");
+  expect(command).not.toContain(url);
+  expect(command).not.toContain("script");
+  await screen.getByRole("button", "Copy agent prompt").tap();
+  await expect(screen.getByRole("button", "Prompt copied")).toBeVisible();
+  const task = await browser.evaluate(() => navigator.clipboard.readText());
+  expect(task).toContain("dh trigger");
+  expect(task).not.toContain(url);
+  expect(task).not.toContain("820982911946154508");
+});
+
+test("copy a local agent task from a selected example without including private inputs", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const surface = liveSurface(chromium);
+  await surface
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  const copy = async () => {
+    await screen.getByRole("button", "Copy agent prompt").tap();
+    await expect(screen.getByRole("button", "Prompt copied")).toBeVisible();
+    return browser.evaluate(() => navigator.clipboard.readText());
+  };
+  await app.open("/tools");
+  expect(await copy()).toContain("--dev");
+  await screen.getByRole("link", "Signature verifier").tap();
+  await screen
+    .getByRole("radio", "invoice.payment_failed", { exact: false })
+    .tap();
+  await screen.getByRole("radio", "Expired timestamp").tap();
+  const page = surface.page();
+  await page.getByLabel("Raw request body").fill("private-body");
+  await page.getByLabel("Test signing secret").fill("private-secret");
+  await page.getByLabel("Stripe-Signature").fill("private-signature");
+  const stale = await copy();
+  expect(stale).toContain(
+    "dh trigger stripe invoice.payment_failed --dev --fault stale",
+  );
+  expect(stale).toContain(
+    "dh trigger stripe invoice.payment_failed --dev --repeat 2",
+  );
+  expect(stale).not.toContain("private-");
+  await screen.getByRole("radio", "Changed body").tap();
+  const changed = await copy();
+  expect(changed).toContain("--dev --fault tampered");
+  expect(changed).not.toContain("--fault stale");
+  await screen.getByRole("link", "Payload generator").tap();
+  await screen.getByRole("radio", "Shopify").tap();
+  const valid = await copy();
+  expect(valid).toContain("dh trigger shopify orders/paid --dev --repeat 2");
+  expect(valid).not.toContain("--fault");
 });

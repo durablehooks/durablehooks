@@ -16,6 +16,14 @@ npx skills add durablehooks/durablehooks/skills/test-webhooks
 
 The path selects just this skill. To skip the third-party installer and its install statistics, copy the entire `skills/test-webhooks` directory from the repository or a CLI package that includes it into `.agents/skills/` for Codex or `.claude/skills/` for Claude Code. Reopen the project in your agent.
 
+## Start with a webhook example
+
+Choose an event in the [payload generator](/tools/payload-generator) or try a failure in the [signature verifier](/tools/signature-verifier). Select **Read the prompt** to review the local test, then **Copy agent prompt** and paste it into Claude Code or Codex in your project.
+
+The agent generates a fresh example from the selected event. An expired Stripe timestamp uses `--fault stale` and a changed body uses `--fault tampered`. The prompt also asks the agent to send the valid event twice with `--repeat 2` and check for duplicate side effects. Edits, files and signing secrets stay out of the prompt.
+
+The [request inspector](/tools#request-inspector) offers a general task. It never copies your inbox URL or captured requests into the prompt.
+
 ## Give the agent a task
 
 Start with a test database. Disable real email, payments and other external actions, including queued work.

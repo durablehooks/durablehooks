@@ -282,7 +282,9 @@ export const render = (
           Effect.flatMap(
             finished(
               tool,
-              '<script defer src="/assets/tools.js"></script>',
+              tool === "tester"
+                ? Head.quickstartScriptTag
+                : '<script defer src="/assets/tools.js"></script>',
               metaTags(
                 {
                   path: page.path,
