@@ -1,9 +1,11 @@
 /** Run the standalone GitHub destination as a developer would. A listener
  * needs an explicit replay after Slack fails. A direct route retries on its
- * own. Both keep the original attempts and suppress duplicate posts. */
+ * own. The packaged skill's signed pair must create one Slack post, with
+ * its changed copy held. CLI package tests cover the local MCP wire and
+ * dogfood/test/Receiver.test.ts covers each destination refusal. */
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
-import { symlinkSync } from "node:fs";
+import { readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { Accepted } from "../../support/Accepted.ts";
@@ -25,12 +27,39 @@ const Detail = Schema.Struct({
   ),
 });
 
+const Receipts = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      fields: Schema.Struct({ number: Schema.String }),
+      verification: Schema.Struct({
+        status: Schema.String,
+        reason: Schema.NullOr(Schema.String),
+      }),
+      deliveries: Schema.Struct({
+        pending: Schema.Int,
+        delivered: Schema.Int,
+        failed: Schema.Int,
+      }),
+    }),
+  ),
+});
+
 journey(
-  "GitHub to Slack through dh listen, replay and automatic HTTP retry",
+  "GitHub to Slack through dh listen, replay, HTTP retry and the packaged webhook skill",
   Effect.gen(function* () {
     const local = yield* OpenStack;
     const environment = yield* Names.environment;
-    const secret = yield* Names.word(32);
+    // The skill simulates GitHub at local ingest. The destination still
+    // verifies the platform's independent Standard Webhooks signature.
+    const sender = yield* Dh.make({ local });
+    const selected = yield* sender.json(
+      Schema.Struct({ signingKeyFile: Schema.String }),
+      "dev",
+      "github",
+      "--to",
+      local.ingestUrl + "/in/" + environment + "/github",
+    );
+    const secret = readFileSync(selected.signingKeyFile, "utf8");
     const repository = "example-org/example-repo";
     const dh = yield* Dh.make({
       local,
@@ -76,7 +105,9 @@ journey(
               request.headers.get("authorization") !== "Bearer xoxb-local"
             )
               return new Response(null, { status: 403 });
-            if (++calls % 2 === 1) return new Response(null, { status: 503 });
+            calls++;
+            if (calls === 1 || calls === 3)
+              return new Response(null, { status: 503 });
             posts.push(await request.json());
             return Response.json({
               ok: true,
@@ -201,5 +232,99 @@ journey(
       { channel: "C0123456789", text: "Pull request #42 opened" },
       { channel: "C0123456789", text: "Pull request #43 opened" },
     ]);
+
+    // Use the actual distributable and its documented stdio input. No
+    // ambient CLI install, AI service, GitHub account or Slack token.
+    const pkg = join(sender.workDir, "package");
+    const build = yield* Supervised.start({
+      name: "package-skill",
+      command: process.execPath,
+      args: [join(Repository.root, "apps/cli/scripts/BuildPackage.ts"), pkg],
+      cwd: Repository.root,
+      env: Supervised.scrubbedEnvironment({}),
+      marker: pkg,
+    });
+    expect(yield* build.finished).toBe(0);
+    const skill = yield* Supervised.start({
+      name: "test-webhooks",
+      command: "/bin/sh",
+      args: [
+        "-c",
+        'exec "$1" "$2/dh.js" mcp --dev < "$2/skills/test-webhooks/scripts/github-pr.jsonl"',
+        "test-webhooks",
+        process.execPath,
+        pkg,
+      ],
+      marker: pkg,
+      cwd: sender.workDir,
+      env: {
+        DURABLEHOOKS_CONFIG_DIR: sender.configDir,
+        DURABLEHOOKS_NO_UPDATE_CHECK: "1",
+        DURABLEHOOKS_HOSTED_API_URL: "http://127.0.0.1:9",
+      },
+    });
+    expect(yield* skill.finished).toBe(0);
+    const parse = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({ id: Schema.Number, result: Schema.Unknown }),
+      ),
+    );
+    const replies = (yield* skill.outputOf("stdout"))
+      .trim()
+      .split("\n")
+      .map((line) => parse(line));
+    expect(replies.find((reply) => reply.id === 2)?.result).toMatchObject({
+      structuredContent: {
+        signed: { ok: true, attempts: [{ status: 200 }, { status: 200 }] },
+        tampered: { ok: true, attempts: [{ status: 401 }] },
+        applicationEffects: "unverified",
+      },
+    });
+
+    // Do not count a single post until both verified deliveries have
+    // completed. The third request must have failed signature verification.
+    const receipts = yield* eventually(
+      Effect.flatMap(
+        dh.json(
+          Receipts,
+          "requests",
+          "list",
+          "--source",
+          "github",
+          "--limit",
+          "3",
+          "--field",
+          "number",
+        ),
+        (page) =>
+          holds(
+            "both copies delivered",
+            page.items,
+            (items) =>
+              items.filter((item) => item.deliveries.delivered === 1).length ===
+              2,
+          ),
+      ),
+      { what: "both skill deliveries to settle", within: "15 seconds" },
+    );
+    const number = receipts[0]!.fields.number;
+    expect(receipts).toMatchObject([
+      {
+        fields: { number },
+        verification: { status: "failed", reason: "NoMatch" },
+        deliveries: { pending: 0, delivered: 0, failed: 0 },
+      },
+      ...[1, 2].map(() => ({
+        fields: { number },
+        verification: { status: "verified" },
+        deliveries: { pending: 0, delivered: 1, failed: 0 },
+      })),
+    ]);
+    expect(calls).toBe(5);
+    expect(posts).toHaveLength(3);
+    expect(posts[2]).toMatchObject({
+      channel: "C0123456789",
+      text: "Pull request #" + number + " opened",
+    });
   }),
 );

@@ -142,12 +142,14 @@ jobs:
       # person's handle (bootstrap/acme.run.ts sets both).
       DURABLEHOOKS_CANARY_URL: ${{ secrets.DURABLEHOOKS_CANARY_URL }}
       # Exclude the dogfood workspace plus any other internal IDs.
-      DURABLEHOOKS_GROWTH_EXCLUDE: ${{ secrets.DOGFOOD_WORKSPACE_ID || secrets.DOGFOOD_ENVIRONMENT_ID }},${{ secrets.DURABLEHOOKS_GROWTH_EXCLUDE }}
+      DURABLEHOOKS_GROWTH_EXCLUDE: ${{ secrets.DOGFOOD_WORKSPACE_ID || secrets.DOGFOOD_ENVIRONMENT_ID }},${{ secrets.MCP_PROBE_ENVIRONMENT_ID }},${{ secrets.DURABLEHOOKS_GROWTH_EXCLUDE }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
       # Only consent-aware builds read this public project token, including
       # during a rollback. Leaving it unset omits both analytics scripts.
       DURABLEHOOKS_POSTHOG_KEY: ${{ vars.DURABLEHOOKS_POSTHOG_CONSENT_KEY }}
       DURABLEHOOKS_POSTHOG_SERVER_KEY: ${{ vars.DURABLEHOOKS_POSTHOG_AGGREGATES != 'false' && vars.DURABLEHOOKS_POSTHOG_CONSENT_KEY || '' }}
+      DURABLEHOOKS_MCP_DOGFOOD_ENVIRONMENTS: ${{ vars.MCP_DOGFOOD_ENABLED == 'true' && secrets.DOGFOOD_ENVIRONMENT_ID || '' }}
+      DURABLEHOOKS_MCP_PROBE_ENVIRONMENTS: ${{ vars.MCP_DOGFOOD_ENABLED == 'true' && secrets.MCP_PROBE_ENVIRONMENT_ID || '' }}
       DURABLEHOOKS_POSTHOG_HOST: ${{ vars.DURABLEHOOKS_POSTHOG_HOST }}
       # The address account mail is sent from (codes that confirm an
       # address, password resets, invitations), through Cloudflare Email
@@ -343,3 +345,8 @@ jobs:
         with:
           path: .indexnow.json
           key: indexnow-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+  mcp-smoke:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && github.repository == 'durablehooks/durablehooks' && vars.MCP_DOGFOOD_ENABLED == 'true' }}
+    uses: $/.github/workflows/mcp-dogfood.yml

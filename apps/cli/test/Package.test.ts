@@ -172,7 +172,10 @@ describe.skipIf(skipped)("the package npm would install", () => {
     expect(await readFile(join(skill, "agents/openai.yaml"), "utf8")).toContain(
       "$test-webhooks",
     );
-    for (const [, reference] of entry.matchAll(/\]\((references\/[^)]+)\)/g)) {
+    expect(entry).toContain("scripts/github-pr.jsonl");
+    for (const [, reference] of entry.matchAll(
+      /\]\(((?:references|scripts)\/[^)]+)\)/g,
+    )) {
       expect(await readFile(join(skill, reference ?? ""), "utf8")).toBeTruthy();
     }
     expect((await readdir(join(at, "skills"))).sort()).toEqual([

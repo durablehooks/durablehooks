@@ -218,7 +218,9 @@ collide with `bun run dev`, another lane or another checkout.
   and two new PRs an hour. Security alerts bypass those limits.
 - Selection compares the PR merge tree with its first parent, counting
   both paths of a rename. Only changes entirely in `docs/**/*.md`, the
-  root `AGENTS.md` or `CONTRIBUTING.md` skip stacks. Public documentation
+  root `AGENTS.md` or `CONTRIBUTING.md` skip the full stack suites. These
+  PRs still run the [local GitHub to Slack journey](../e2e/journeys/local/github-slack.test.ts)
+  to exercise the packaged webhook skill. Public documentation
   is under `apps/web` and runs everything. Empty diffs and all other
   events run everything. The required CI job rejects unexpected skips.
 - [Integration](../scripts/ci-integration.ts) runs hosted, billing, mail

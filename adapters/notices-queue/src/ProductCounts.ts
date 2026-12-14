@@ -1,6 +1,7 @@
 /** Only fixed labels cross this queue. Public Workers cannot read the ledger
  * and a slow analytics consumer cannot hold up a page or a connection. */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as McpMetrics from "@durablehooks/notices/domain/McpMetrics";
 import { RuntimeContext } from "alchemy";
 import { Config, Effect, Schema } from "effect";
 
@@ -13,7 +14,11 @@ export const project = Config.String("DURABLEHOOKS_POSTHOG_SERVER_KEY").pipe(
 export const queue = Cloudflare.Queues.Queue("ProductCountsEu", {
   jurisdiction: "eu",
 });
-export const Label = Schema.Literals(["page requests", "connections created"]);
+export const Label = Schema.Literals([
+  "page requests",
+  "connections created",
+  ...McpMetrics.labels,
+]);
 export type Label = typeof Label.Type;
 
 export const bind = Effect.gen(function* () {

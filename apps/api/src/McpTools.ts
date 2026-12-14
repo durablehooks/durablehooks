@@ -40,6 +40,7 @@ import { PresetName } from "@durablehooks/signatures/domain/Presets";
 import { RuntimeContext } from "alchemy";
 import { DateTime, Effect, Option, Schema, type JsonSchema } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { digest } from "./McpTicket.ts";
 import type { Scope } from "./McpScopes.ts";
 
 type Operation<A = unknown> = Effect.Effect<A, unknown, RuntimeContext>;
@@ -47,6 +48,7 @@ type Plan = { readonly summary: string; readonly commit: () => Operation };
 type GrantTools = {
   readonly object: Client;
   readonly environmentId: EnvironmentId;
+  readonly slug: string | undefined;
   readonly by: string;
   readonly scopes: readonly string[];
   readonly publicOnly: boolean;
@@ -233,7 +235,12 @@ const reads = [
     "get_environment",
     "Identify the one environment selected at sign-in.",
     empty,
-    ({ environmentId }) => Effect.succeed({ environmentId }),
+    ({ environmentId, slug }) =>
+      slug === undefined
+        ? Effect.succeed({ environmentId })
+        : digest(slug).pipe(
+            Effect.map((ingestSlugHash) => ({ environmentId, ingestSlugHash })),
+          ),
   ),
   read(
     "get_permissions",
@@ -697,6 +704,7 @@ const writes = [
   ),
 ];
 const tools = [...reads, ...writes].map((t) => t.info);
+export const knownTool = (name: string) => tools.some((t) => t.name === name);
 export const make = (
   object: Client,
   environmentId: EnvironmentId,
@@ -705,8 +713,10 @@ export const make = (
   protectedSource: string | undefined,
   authorizeProvider?: GrantTools["authorizeProvider"],
   scopes: readonly string[] = ["webhooks:read"],
+  slug?: string,
 ) => {
   const ctx = {
+    slug,
     object,
     environmentId,
     by,

@@ -78,6 +78,16 @@ test customer or invoice. Choose one route below. Each runs real handler code.
   If the tool is absent, start a fresh CLI session and restart the test
   app with its new key. Never switch to managed tools.
 
+- **GitHub pull requests from a terminal** — As an alternative to calling
+  the MCP tool interactively, use the [packaged request](scripts/github-pr.jsonl)
+  once. First check with `dh dev --json` that the selected `github` source
+  signs as GitHub and points to your isolated loopback handler. From that
+  project, with `SKILL_DIR` set to this skill's absolute directory, run
+  `dh mcp --dev < "$SKILL_DIR/scripts/github-pr.jsonl"`. This runs the same
+  check with `pull_request.opened` for `example-org/example-repo`. Inspect
+  response ID 2's `result.structuredContent` and both signed attempts.
+  An MCP error or absent result means the check did not complete.
+
 ## Check the application independently
 
 - Expect two 2xx responses for the same verified event. Check a ledger,

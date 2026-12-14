@@ -10,10 +10,11 @@ import {
   HttpServerRequest,
   HttpServerResponse as Response,
 } from "effect/http";
+import * as Feedback from "./McpFeedback.ts";
 import * as OAuth from "./McpOAuth.ts";
 import { page, escape } from "./McpPage.ts";
 import * as Ticket from "./McpTicket.ts";
-import type * as Tools from "./McpTools.ts";
+import * as Tools from "./McpTools.ts";
 import * as Principals from "./Principals.ts";
 
 type Toolkit = ReturnType<typeof Tools.make>;
@@ -117,6 +118,7 @@ const respond = Effect.fn("McpServer.respond")(function* (
   grant: OAuth.Grant,
   kit: Toolkit,
   rpc: typeof message.Type,
+  feedback: ReturnType<Feedback.Settings>,
 ) {
   const { id, method, params } = rpc;
   const error = (code: number, message: string) =>
@@ -158,16 +160,40 @@ const respond = Effect.fn("McpServer.respond")(function* (
             }),
           ),
           operation,
+          ...(feedback?.submit ? [Feedback.tool] : []),
         ],
       });
     case "tools/call": {
       const input = Schema.decodeUnknownOption(call)(params);
-      if (Option.isNone(input)) return error(-32602, "Invalid tool call");
-      return ok(
-        yield* invoke(origin, grant, kit, input.value).pipe(
-          Effect.catch(() => Effect.succeed(problem(unavailable))),
-        ),
+      if (Option.isNone(input)) {
+        if (feedback) yield* feedback.failed(false);
+        return error(-32602, "Invalid tool call");
+      }
+      const { name } = input.value;
+      if (name === Feedback.tool.name && feedback?.submit) {
+        const accepted = yield* feedback.submit(input.value.arguments);
+        return ok(
+          accepted
+            ? toolResult({ accepted })
+            : problem("Explicit consent and valid outcome fields required."),
+        );
+      }
+      const result = yield* invoke(origin, grant, kit, input.value).pipe(
+        Effect.catch(() => Effect.succeed(problem(unavailable))),
       );
+      if (feedback) {
+        if ("isError" in result)
+          yield* feedback.failed(
+            name !== operation.name &&
+              name !== Feedback.tool.name &&
+              !Tools.knownTool(name),
+          );
+        else if (
+          kit.tools.some((t) => t.name === name && t.scope === "webhooks:read")
+        )
+          yield* feedback.read(name);
+      }
+      return ok(result);
     }
     default:
       return error(-32601, "Method not found");
@@ -186,7 +212,8 @@ const decision = Schema.Struct({
 export const layer = (
   principals: Principals.Options,
   origin: string,
-  tools: (grant: OAuth.Grant) => Toolkit,
+  metrics: Feedback.Settings,
+  tools: (grant: OAuth.Grant, slug: string) => Toolkit,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -214,10 +241,11 @@ export const layer = (
           const token = Principals.bearerToken(h.authorization);
           if (Option.isNone(token)) return challenge();
           const grant = yield* OAuth.authenticate(token.value, resource);
-          yield* access.toEnvironment(
+          const env = yield* access.toEnvironment(
             new SignedInUser({ userId: grant.userId }),
             grant.environmentId,
           );
+          if (Option.isNone(env)) return empty(403);
           if (request.method !== "POST")
             return Response.empty({
               status: 405,
@@ -235,7 +263,13 @@ export const layer = (
             Effect.option,
           );
           if (Option.isNone(rpc)) return empty(400);
-          return yield* respond(origin, grant, tools(grant), rpc.value);
+          return yield* respond(
+            origin,
+            grant,
+            tools(grant, env.value.slug),
+            rpc.value,
+            metrics(grant.environmentId, request),
+          );
         }).pipe(
           Effect.provideService(
             HttpServerRequest.MaxBodySize,
@@ -295,7 +329,7 @@ export const layer = (
             return expired();
           const env = yield* access.toEnvironment(who, grant.environmentId);
           if (Option.isNone(env)) return expired();
-          const kit = tools(grant);
+          const kit = tools(grant, env.value.slug);
           if (
             !allowed(grant, kit).some(
               (tool) =>

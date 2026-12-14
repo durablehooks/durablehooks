@@ -149,6 +149,7 @@ import { clientAddress } from "./ClientAddress.ts";
 import * as Edition from "./Edition.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
 import * as McpOAuth from "./McpOAuth.ts";
+import * as McpFeedback from "./McpFeedback.ts";
 import * as McpServer from "./McpServer.ts";
 import * as McpTools from "./McpTools.ts";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
@@ -238,6 +239,10 @@ export default ApiWorker.make(
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     const count = yield* ProductCounts.bind;
+    const mcpMetrics = yield* McpFeedback.settings(
+      Boolean(yield* ProductCounts.project),
+      count,
+    );
     const connected = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if (
@@ -1019,29 +1024,35 @@ export default ApiWorker.make(
       signIn && webOrigin
         ? Layer.mergeAll(
             McpOAuth.layer(principals, webOrigin),
-            McpServer.layer(principals, webOrigin, (grant) => {
-              const object = EnvironmentClient.make(
-                objects,
-                grant.environmentId,
-              );
-              return McpTools.make(
-                object,
-                grant.environmentId,
-                grant.userId,
-                destinations === "public",
-                actionConfig?.environment === grant.environmentId
-                  ? actionConfig.action.source
-                  : undefined,
-                (input) =>
-                  authorizeProvider(
-                    object,
-                    grant.environmentId,
-                    new SignedInUser({ userId: grant.userId }),
-                    input,
-                  ),
-                grant.scopes,
-              );
-            }),
+            McpServer.layer(
+              principals,
+              webOrigin,
+              mcpMetrics,
+              (grant, slug) => {
+                const object = EnvironmentClient.make(
+                  objects,
+                  grant.environmentId,
+                );
+                return McpTools.make(
+                  object,
+                  grant.environmentId,
+                  grant.userId,
+                  destinations === "public",
+                  actionConfig?.environment === grant.environmentId
+                    ? actionConfig.action.source
+                    : undefined,
+                  (input) =>
+                    authorizeProvider(
+                      object,
+                      grant.environmentId,
+                      new SignedInUser({ userId: grant.userId }),
+                      input,
+                    ),
+                  grant.scopes,
+                  slug,
+                );
+              },
+            ),
           ).pipe(
             HttpRouter.provideRequest(
               Layer.merge(Tenancy, Layer.succeed(ControlDatabase, db)),

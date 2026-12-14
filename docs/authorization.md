@@ -805,8 +805,18 @@ the public discovery documents, OAuth redirect and authenticated tool list
 work on the advertised origin. Update its version on subsequent releases.
 
 Use aggregate guide referrals, directory installs and npm downloads as
-discovery signals. Count first successful reads per grant and repeat use
-from hosted activity within its retention window. These are connections,
-not unique developers. Never join them to local projects or collect offline
-test counts, payloads or keys. Exercise the packaged skill in CI for local
-quality evidence.
+discovery signals. Keep the Connected apps audit history separate from
+product analytics. Never join hosted activity to local projects or collect
+offline test counts, payloads or keys. Exercise the packaged skill in CI for
+local quality evidence.
+
+The API checks the authorized environment against two deployment allowlists
+before recording [internal MCP counts](growth/README.md#internal-hosted-mcp-investigations).
+Customer investigations are excluded. Synthetic probe counts remain
+separate from human activity. The optional `report_investigation_outcome`
+tool is available only for enrolled human environments. It uses the
+existing read grant and changes no tenant data. The agent must ask the
+operator for permission for each submission. The server requires
+`consent: true` and accepts only fixed choices. This is an assertion by
+the caller, distinct from browser approval for a tenant write. No report
+arguments enter the activity log or analytics queue.

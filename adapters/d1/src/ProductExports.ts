@@ -1,6 +1,7 @@
 /** Hourly server counts for PostHog. A queue retry reuses its receipt key.
  * A cron retry reuses the frozen counts and UUIDs, even after a late settle. */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
+import * as McpMetrics from "@durablehooks/notices/domain/McpMetrics";
 import { sql } from "drizzle-orm";
 import { DateTime, Effect, Schema } from "effect";
 import type { ControlDatabase } from "./ControlDatabase.ts";
@@ -10,15 +11,21 @@ import * as Growth from "./GrowthReads.ts";
 type Usage = UsageDatabase["Service"];
 export const hour = 3600000;
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
-const Metric = Schema.Literals([
+const Queued = Schema.Literals([
   "page requests",
   "connections created",
+  ...McpMetrics.labels,
+]);
+const Metric = Schema.Literals([
+  ...Queued.literals,
   "signups",
   "first successful deliveries",
   "webhooks received",
   "delivery failures",
   "subscription conversions",
 ]);
+type Totals = Record<Exclude<typeof Metric.Type, McpMetrics.Label>, number> &
+  Partial<Record<McpMetrics.Label, number>>;
 const Event = Schema.Struct({
   metric: Metric,
   count: Schema.Int,
@@ -35,7 +42,7 @@ export const record = Effect.fn("ProductExports.record")(function* (
   receipts: ReadonlyArray<{
     readonly id: string;
     readonly hour: number;
-    readonly label: "page requests" | "connections created";
+    readonly label: typeof Queued.Type;
   }>,
 ) {
   yield* db.run(sql`INSERT OR IGNORE INTO product_counts(id,hour,label)
@@ -57,18 +64,23 @@ export const totals = Effect.fn("ProductExports.totals")(function* (
       sql`SELECT count(*) n FROM user WHERE "createdAt" >= ${iso(from)} AND "createdAt" < ${iso(until)}`,
     ))[0],
   );
+  const queued: Partial<Record<typeof Queued.Type, number>> = {};
+  const receipts = yield* Schema.decodeUnknownEffect(
+    Schema.Array(Schema.Struct({ label: Queued, n: Schema.Int })),
+  )(
+    yield* db.all(
+      sql`SELECT label,count(*) n FROM product_counts WHERE hour=${from} GROUP BY label`,
+    ),
+  );
+  for (const { label, n } of receipts) queued[label] = n;
   const counts = yield* Schema.decodeUnknownEffect(
     Schema.Struct({
-      pages: Schema.Int,
-      connections: Schema.Int,
       requests: Schema.Int,
       failed: Schema.Int,
       conversions: Schema.Int,
     }),
   )(
     (yield* db.all(sql`SELECT
-    (SELECT count(*) FROM product_counts WHERE hour=${from} AND label='page requests') pages,
-    (SELECT count(*) FROM product_counts WHERE hour=${from} AND label='connections created') connections,
     coalesce(sum(quantity) FILTER (WHERE meter='requests'),0) requests,
     coalesce(sum(quantity) FILTER (WHERE meter='failed'),0) failed,
     (SELECT count(*) FROM (SELECT workspace_id FROM billing_periods GROUP BY workspace_id
@@ -113,14 +125,15 @@ export const totals = Effect.fn("ProductExports.totals")(function* (
     ))[0],
   );
   return {
-    "page requests": counts.pages,
-    "connections created": counts.connections,
+    ...queued,
+    "page requests": queued["page requests"] ?? 0,
+    "connections created": queued["connections created"] ?? 0,
     signups: signup.n,
     "first successful deliveries": activations.n,
     "webhooks received": counts.requests,
     "delivery failures": counts.failed,
     "subscription conversions": counts.conversions,
-  } satisfies Record<typeof Metric.Type, number>;
+  } satisfies Totals;
 }, failAs("ProductExports.totals"));
 
 const pending = Effect.fn("ProductExports.pending")(function* (
@@ -138,9 +151,7 @@ const pending = Effect.fn("ProductExports.pending")(function* (
 export const next = Effect.fn("ProductExports.next")(function* <E, R>(
   db: Usage,
   now: number,
-  read: (
-    from: number,
-  ) => Effect.Effect<Record<typeof Metric.Type, number>, E, R>,
+  read: (from: number) => Effect.Effect<Totals, E, R>,
 ) {
   const latest = Math.floor((now - 15 * 60000) / hour) * hour - hour;
   const cutoff = latest - 48 * hour;
@@ -162,11 +173,10 @@ export const next = Effect.fn("ProductExports.next")(function* <E, R>(
   const from = last.at === null ? latest : Math.max(cutoff, last.at + hour);
   if (from > latest) return;
   const counts = yield* read(from);
-  const events = Metric.literals.flatMap((metric) =>
-    counts[metric] > 0
-      ? [{ metric, count: counts[metric], uuid: crypto.randomUUID() }]
-      : [],
-  );
+  const events = Metric.literals.flatMap((metric) => {
+    const count = counts[metric] ?? 0;
+    return count > 0 ? [{ metric, count, uuid: crypto.randomUUID() }] : [];
+  });
   yield* db.run(
     sql`INSERT OR IGNORE INTO product_exports(hour,events) VALUES (${from},${JSON.stringify(events)})`,
   );

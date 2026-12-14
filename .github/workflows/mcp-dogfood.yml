@@ -1,0 +1,77 @@
+# Only main can read the production environment. The trigger has no
+# Durablehooks credentials and the runner never receives a webhook.
+name: MCP dogfood
+on:
+  workflow_call:
+  schedule:
+    - cron: "23 * * * *"
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [smoke, hourly, weekly]
+        default: smoke
+        required: true
+permissions: {}
+jobs:
+  check:
+    if: >-
+      github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main'
+      && vars.MCP_DOGFOOD_ENABLED == 'true'
+      && github.event.schedule != '41 7 * * 1' && inputs.mode != 'weekly'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: mcp-dogfood-refresh
+      cancel-in-progress: false
+    steps:
+      - name: Exercise the public MCP with the probe's read-only grant
+        env:
+          MODE: ${{ (github.event.schedule == '23 * * * *' || inputs.mode == 'hourly') && 'hourly' || 'smoke' }}
+          SUBDOMAIN: ${{ secrets.MCP_PROBE_SUBDOMAIN }}
+          RUNNER_TOKEN: ${{ secrets.MCP_PROBE_RUNNER_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$SUBDOMAIN" =~ ^[a-z0-9-]{1,63}$ && "$RUNNER_TOKEN" =~ ^[a-zA-Z0-9_-]{32,}$ ]] || exit 1
+          # No redirects, retries, verbose output or arbitrary response text.
+          reply=$(mktemp)
+          trap 'rm -f "$reply"' EXIT
+          status=$(curl --silent --max-time 110 --proto '=https' --request POST \
+            --header "Authorization: Bearer $RUNNER_TOKEN" \
+            --output "$reply" --write-out '%{http_code}' \
+            "https://durablehooks-mcp-probe.$SUBDOMAIN.workers.dev/$MODE")
+          if [[ "$status" == 200 ]] && jq -es --arg mode "$MODE" \
+            'length == 1 and .[0].ok == true and .[0].mode == $mode' "$reply" >/dev/null 2>&1; then
+            exit 0
+          fi
+          stage=$(jq -r '.stage' "$reply" 2>/dev/null || true)
+          case "$stage" in
+            runner|authorization|storage|busy|timeout|discovery|isolation|ingest|delivery|correlation|sink|timeline|internal) ;;
+            *) stage=unexpected ;;
+          esac
+          echo "::error::MCP $MODE failed at $stage"
+          exit 1
+
+  weekly:
+    if: >-
+      github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main'
+      && vars.MCP_DOGFOOD_ENABLED == 'true'
+      && (github.event.schedule == '41 7 * * 1' || inputs.mode == 'weekly')
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - name: Review seven completed UTC days
+        env:
+          MCP_POSTHOG_QUERY_KEY: ${{ secrets.MCP_POSTHOG_QUERY_KEY }}
+          MCP_POSTHOG_PROJECT: ${{ secrets.MCP_POSTHOG_PROJECT }}
+          DURABLEHOOKS_POSTHOG_HOST: ${{ vars.DURABLEHOOKS_POSTHOG_HOST }}
+        run: bun dogfood/ops/Weekly.ts >> "$GITHUB_STEP_SUMMARY"

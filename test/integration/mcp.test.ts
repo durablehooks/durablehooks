@@ -4,6 +4,7 @@ import { expect } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import * as Test from "@alchemy.run/test/Bun";
 import { Effect, Schema } from "effect";
+import * as Probe from "../../dogfood/probe/test/Harness.ts";
 import * as Lanes from "./Lanes.ts";
 import * as Stack from "./Stack.ts";
 
@@ -37,7 +38,10 @@ const signed = async (origin: string, email: string) => {
   expect(session.status).toBe(200);
   return cookieOf(session);
 };
-const Id = Schema.Struct({ id: Schema.String });
+const Id = Schema.Struct({
+  id: Schema.String,
+  slug: Schema.optionalKey(Schema.String),
+});
 const connect = async (origin: string, email: string, write: boolean) => {
   const cookie = await signed(origin, email);
   const create = async (path: string, name: string) => {
@@ -46,10 +50,10 @@ const connect = async (origin: string, email: string, write: boolean) => {
       headers: { "content-type": "application/json", origin, cookie },
     });
     expect(response.ok).toBe(true);
-    return Schema.decodeUnknownSync(Id)(await response.json()).id;
+    return Schema.decodeUnknownSync(Id)(await response.json());
   };
-  const workspace = await create("/v1/workspaces", "App tests");
-  const environmentId = await create(
+  const { id: workspace } = await create("/v1/workspaces", "App tests");
+  const { id: environmentId, slug } = await create(
     "/v1/workspaces/" + workspace + "/environments",
     "production",
   );
@@ -118,8 +122,12 @@ const connect = async (origin: string, email: string, write: boolean) => {
   ).toBe(400);
   const granted = await token(exchange);
   expect(granted.status).toBe(200);
-  const { access_token, scope } = Schema.decodeUnknownSync(
-    Schema.Struct({ access_token: Schema.String, scope: Schema.String }),
+  const { access_token, scope, refresh_token } = Schema.decodeUnknownSync(
+    Schema.Struct({
+      access_token: Schema.String,
+      refresh_token: Schema.String,
+      scope: Schema.String,
+    }),
   )(await granted.json());
   expect(scope).toBe(write ? "webhooks:read events:publish" : "webhooks:read");
   expect((await token(exchange)).status).toBe(400);
@@ -152,7 +160,7 @@ const connect = async (origin: string, email: string, write: boolean) => {
       failed: result.isError === true,
     };
   };
-  return { cookie, environmentId, rpc, call };
+  return { cookie, environmentId, rpc, call, slug, client_id, refresh_token };
 };
 
 const event = {
@@ -194,10 +202,21 @@ test(
       expect(
         (await rpc("ping", {}, { authorization: "", cookie })).status,
       ).toBe(401);
-      expect(await (await rpc("tools/list")).text()).not.toContain(
-        "publish_event",
-      );
-      expect((await call("get_environment")).text).toContain(environmentId);
+      const catalog = await (await rpc("tools/list")).text();
+      expect(catalog).not.toContain("publish_event");
+      expect(catalog).not.toContain("report_investigation_outcome");
+      expect(
+        (
+          await call("report_investigation_outcome", {
+            consent: true,
+            outcome: "unresolved",
+            fallback: "none",
+          })
+        ).failed,
+      ).toBe(true);
+      const identity = (await call("get_environment")).text;
+      expect(identity).toContain(environmentId);
+      expect(identity).toMatch(/"ingestSlugHash":\s*"[A-Za-z0-9_-]{43}"/);
       expect((await call("publish_event", event)).failed).toBe(true);
     });
   }),
@@ -278,4 +297,103 @@ test(
     });
   }),
   Stack.timeout,
+);
+
+// Provision only through the browser API. From here on the probe sees the
+// public MCP and ingest contracts and the real dispatcher's signed request.
+test(
+  "a read-only grant powers the isolated probe through two rotations and a signed delivery",
+  Effect.gen(function* () {
+    const { webUrl, ingestUrl } = yield* stack;
+    yield* Test.getWhenReady(webUrl + "/api/auth/ok");
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch: (request) => handle(request),
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    );
+    const runner = randomBytes(32).toString("base64url");
+    const vars = yield* Effect.promise(async () => {
+      const { cookie, environmentId, client_id, slug, refresh_token } =
+        await connect(webUrl, owner, false);
+      const endpoint = webUrl + "/v1/environments/" + environmentId;
+      const headers = { origin: webUrl, cookie };
+      const put = async (path: string, body: object) => {
+        const response = await fetch(endpoint + path, {
+          ...json(body),
+          method: "PUT",
+          headers: { ...headers, "content-type": "application/json" },
+        });
+        expect(response.ok).toBe(true);
+      };
+      const sender = "whsec_" + randomBytes(32).toString("base64url");
+      await put("/routing", {
+        sources: { "mcp-probe": { verify: "stripe" } },
+        destinations: {
+          "mcp-sink": { url: "http://127.0.0.1:" + server.port + "/sink" },
+        },
+        connections: [{ source: "mcp-probe", destination: "mcp-sink" }],
+      });
+      await put("/sources/mcp-probe/secret", { secret: sender });
+      const response = await fetch(endpoint + "/destinations/mcp-sink/secret", {
+        headers,
+      });
+      expect(response.ok).toBe(true);
+      const { secret } = Schema.decodeUnknownSync(
+        Schema.Struct({ secret: Schema.String }),
+      )(await response.json());
+      return {
+        MCP_PROBE_ENVIRONMENT_ID: environmentId,
+        MCP_PROBE_SLUG: slug ?? "",
+        MCP_PROBE_ROUTING_VERSION: "1",
+        MCP_PROBE_CLIENT_ID: client_id,
+        MCP_PROBE_REFRESH_TOKEN: refresh_token,
+        MCP_PROBE_SOURCE_SECRET: sender,
+        MCP_PROBE_DESTINATION_SECRET: secret,
+        MCP_PROBE_RUNNER_TOKEN: runner,
+        MCP_PROBE_ENCRYPTION_KEY: randomBytes(32).toString("base64url"),
+      };
+    });
+    const app = yield* Probe.make(vars, async (request) => {
+      const url = new URL(request.url);
+      const local = new URL(
+        url.pathname,
+        url.hostname === "in.durablehooks.com" ? ingestUrl : webUrl,
+      );
+      if (!["127.0.0.1", "localhost"].includes(local.hostname))
+        throw new Error("local only");
+      let body = await request.text();
+      if (url.pathname === "/mcp/token") {
+        const fields = new URLSearchParams(body);
+        expect(fields.get("resource")).toBe("https://durablehooks.com/mcp");
+        fields.set("resource", webUrl + "/mcp");
+        body = fields.toString();
+      }
+      const headers = new Headers(request.headers);
+      headers.delete("content-length");
+      return fetch(local, {
+        method: "POST",
+        headers,
+        body,
+        redirect: "manual",
+      });
+    });
+    const handle: (request: Request) => Promise<Response> = app.handle;
+    yield* Effect.promise(async () => {
+      for (const mode of ["smoke", "hourly"]) {
+        const res = await handle(
+          new Request("https://probe.invalid/" + mode, {
+            method: "POST",
+            headers: { authorization: "Bearer " + runner },
+          }),
+        );
+        expect(await res.json()).toEqual({ ok: true, mode });
+        expect(res.status).toBe(200);
+      }
+    });
+  }).pipe(Effect.provide(Probe.memory), Effect.scoped),
 );

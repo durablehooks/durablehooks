@@ -236,6 +236,7 @@ export const buildPackage = async (
     "skills/test-webhooks/SKILL.md",
     "skills/test-webhooks/references/providers.md",
     "skills/test-webhooks/agents/openai.yaml",
+    "skills/test-webhooks/scripts/github-pr.jsonl",
   ];
   for (const file of skills) {
     const target = join(directory, file);

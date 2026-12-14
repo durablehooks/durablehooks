@@ -16,6 +16,9 @@ identifiers and the repo’s D1 and Effect tooling. Only this stack binds its
 settings and ledger. The platform stack has no dependency on it. Acme
 remains an independent check of the service.
 
+For agent investigations, scheduled checks and the isolated OAuth client,
+see [Using our own MCP](mcp.md).
+
 ## Try a failure and replay locally
 
 Use the [repository setup](../CONTRIBUTING.md) and run from the root.
@@ -40,6 +43,19 @@ Slack API is simulated. No accounts, public URLs or Slack credentials are needed
 4. The journey switches to direct HTTP on the local stack. For a second
    PR the dispatcher retries the 503 automatically. The test checks both
    attempt histories and a total of four Slack calls and two posts.
+5. With Slack healthy, the journey builds the CLI package and runs the
+   [test-webhooks skill](../skills/test-webhooks/SKILL.md) using its
+   [GitHub MCP input](../skills/test-webhooks/scripts/github-pr.jsonl).
+   A local `dh dev github` target points at the isolated stack's ingest
+   address. Its generated GitHub key is the source secret for this run.
+   The destination still checks its own Standard Webhooks signature.
+
+The skill sends one synthetic pull request twice and then tampers with the
+body. Ingest accepts the pair and holds the third request with HTTP 401.
+After both valid deliveries settle, the journey checks **one additional
+Slack call and one additional post** for that PR. The MCP result alone
+cannot prove this. CI runs the journey on every PR, including changes to
+internal Markdown. The full local suite already includes it.
 
 Use `--json` when capturing listener output. Normal startup prints the
 destination signing key. The local stack permits loopback destinations.

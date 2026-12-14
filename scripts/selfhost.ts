@@ -48,6 +48,7 @@ export async function exportSources(root: string) {
         "skills/test-webhooks/SKILL.md",
         "skills/test-webhooks/references/providers.md",
         "skills/test-webhooks/agents/openai.yaml",
+        "skills/test-webhooks/scripts/github-pr.jsonl",
         "package.json",
         "bun.lock",
         "bunfig.toml",

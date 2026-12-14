@@ -167,3 +167,46 @@ WHERE properties.source = 'server'
 GROUP BY day, event
 ORDER BY day, event
 ```
+
+### Internal hosted MCP investigations
+
+Enroll only dedicated internal environments whose operators agree to
+measurement. Set `DURABLEHOOKS_MCP_DOGFOOD_ENVIRONMENTS` for people and
+`DURABLEHOOKS_MCP_PROBE_ENVIRONMENTS` for synthetic checks. Both take
+comma-separated environment IDs and default to empty. A malformed list
+disables both groups. An environment present in both lists is excluded.
+Removing an ID stops new counts on the next deploy. The server project
+key must be enabled. Requests with `Sec-GPC: 1` or `dh-no-count=1` skip
+counting and cannot report outcomes. A browser preference may be absent
+from an agent's requests.
+
+Sum `count` on server events with the prefix `mcp dogfood ` or `mcp probe `.
+Keep those series separate. Each authenticated call can contribute to
+several counters.
+
+| Suffix                | What contributes                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `successful reads`    | Successful webhook read tools. Excludes protocol calls, operation polling and write proposals.                          |
+| `investigation reads` | The subset examining outgoing events, requests, deliveries, timelines, issues, delivery metrics or destination health.  |
+| `failed calls`        | Invalid tool calls, scope refusals and tool errors. Excludes authentication failures and rejected internal submissions. |
+| `missing tools`       | The subset calling a name outside the server catalog. A tool requiring another grant does not count as missing.         |
+
+Only enrolled human operators can submit `report_investigation_outcome`.
+Ask for permission for each report and send `consent: true` only when
+the operator agrees. Submit once without retries. Choose `diagnosed`
+or `unresolved`. Report whether the operator needed the dashboard,
+the API, both or neither. Each surface used increments its own
+`dashboard fallbacks` or `api fallbacks` count. Set `missingCapability`
+when a missing feature blocked the investigation, even if the agent
+never called an unknown tool. This increments `missing capabilities`.
+
+For a diagnosis with a known elapsed time, measure from the start of
+the investigation to the diagnosis. Use `under_1m`, `1_to_5m` (under
+five minutes), `5_to_15m` (through fifteen minutes) or `over_15m`.
+The corresponding suffixes are `diagnosed under 1m`, `diagnosed 1 to 5m`,
+`diagnosed 5 to 15m` and `diagnosed over 15m`. Omit unknown times.
+
+Reports are voluntary and may be incomplete. Read counts cannot establish
+how many cases or people were involved. Queue labels contain no tool
+names, case details, identifiers, arguments, credentials or webhook
+contents. No offline activity is collected.

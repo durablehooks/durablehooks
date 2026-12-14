@@ -796,8 +796,8 @@ with **Search older**, which goes on from `next`, in place of the pager's
 Older, and an empty one says "No match in the newest 2,000 requests". The
 panel's body does not highlight what a search matched.
 
-The hosted admin Worker consumes fixed page and connection labels from
-`ProductCountsEu`. Web and API send them in the background. The admin
+The hosted admin Worker consumes fixed page, connection and internal MCP
+labels from `ProductCountsEu`. Web and API send them in the background. The admin
 cron combines these counts with Growth, billing and Usage in
 `ProductExports.ts` and sends [hourly totals](growth/README.md#posthog)
 directly to PostHog. No new database binding reaches a public Worker.
