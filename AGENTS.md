@@ -102,6 +102,7 @@ client does not list them, open the linked file directly.
 - [security-review](.claude/skills/security-review/SKILL.md) for tenant boundaries, credentials and sensitive output.
 - [effect-ui](.claude/skills/effect-ui/SKILL.md) for screen work and live checks.
 - [verify-change](.claude/skills/verify-change/SKILL.md) to select checks from the diff and behaviour.
+- [update-templates](.claude/skills/update-templates/SKILL.md) for the standalone webhook example repositories.
 - [ship](.claude/skills/ship/SKILL.md) for requested PR work, release notes and CI.
 - On explicit request, [harden](.claude/skills/harden/SKILL.md) prevents one repeated mistake and [search](.claude/skills/search/SKILL.md) audits public pages against [the search ledger](docs/search.md).
 
