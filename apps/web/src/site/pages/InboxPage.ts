@@ -6,6 +6,7 @@ import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
+import { BodyExport } from "../components/BodyExport.ts";
 import { Kicker, PageHead, PageTitle, Wrap } from "../components/Layout.ts";
 import { testUrlLabel } from "../Content.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
@@ -50,9 +51,13 @@ export const InboxPage = Html.component({
     return SiteFrame(h, {
       links,
       signUpOpen,
-      children: Wrap(h, { class: cn("max-w-3xl pb-16") }).children(
+      children: Wrap(h, { class: cn("max-w-5xl pb-16") }).children(
         PageHead(h).children(
-          Kicker(h, { tone: "in" }).children("Receive webhooks"),
+          h.a
+            .attr("href", links.tools)
+            .class(cn("mb-4 inline-block text-sm text-link"))
+            .children("All tools"),
+          Kicker(h, { tone: "in" }).children("Request inspector"),
           PageTitle(h).children("Your test inbox"),
           h.p
             .class(cn("mt-3 text-muted-foreground"))
@@ -118,32 +123,157 @@ export const InboxPage = Html.component({
                           cn("py-12 text-center text-sm text-muted-foreground"),
                         )
                         .children("Waiting for your first webhook")
-                    : inbox.requests.map((row, index) =>
-                        h.details
-                          .key(String(row.at) + "-" + index)
-                          .attrs({ open: index === 0 ? "" : undefined })
-                          .class(cn("border-b last:border-0"))
+                    : h.div.class(cn("grid min-w-0 md:grid-cols-3")).children(
+                        h.div
+                          .attrs({ id: "request-list", hidden: "" })
+                          .class(
+                            cn(
+                              "max-h-40 overflow-y-auto border-b md:max-h-96 md:border-r md:border-b-0",
+                            ),
+                          )
                           .children(
-                            h.summary
-                              .class(
-                                cn(
-                                  "cursor-pointer px-4 py-3 font-mono text-xs break-all",
+                            inbox.requests.map((row, index) =>
+                              h.button
+                                .key(String(index))
+                                .attrs({
+                                  type: "button",
+                                  "aria-controls": "request-" + index,
+                                  "aria-pressed":
+                                    index === 0 ? "true" : "false",
+                                })
+                                .class(
+                                  cn(
+                                    "flex w-full flex-col gap-1 border-b p-3 text-left text-xs last:border-0 hover:bg-muted aria-pressed:bg-accent",
+                                  ),
+                                )
+                                .children(
+                                  h.span
+                                    .class(cn("font-mono"))
+                                    .children(
+                                      "POST · " +
+                                        new Date(row.at)
+                                          .toISOString()
+                                          .slice(11, 23) +
+                                        " UTC",
+                                    ),
+                                  h.span
+                                    .class(
+                                      cn("break-all text-muted-foreground"),
+                                    )
+                                    .children(
+                                      row.contentType || "No content type",
+                                    ),
                                 ),
-                              )
-                              .children(
-                                "POST · " +
-                                  new Date(row.at).toISOString().slice(11, 23) +
-                                  " UTC · " +
-                                  (row.contentType || "No content type"),
-                              ),
-                            h.pre
-                              .class(
-                                cn(
-                                  "max-h-80 overflow-auto bg-muted/30 p-4 text-sm break-all whitespace-pre-wrap",
-                                ),
-                              )
-                              .children(row.body || "(empty body)"),
+                            ),
                           ),
+                        h.div.class(cn("min-w-0 md:col-span-2")).children(
+                          inbox.requests.map((row, index) =>
+                            h.details
+                              .key(String(row.at) + "-" + index)
+                              .attrs({
+                                id: "request-" + index,
+                                open: index === 0 ? "" : undefined,
+                              })
+                              .class(cn("border-b last:border-0"))
+                              .children(
+                                h.summary
+                                  .class(
+                                    cn(
+                                      "cursor-pointer px-4 py-3 font-mono text-xs break-all",
+                                    ),
+                                  )
+                                  .children(
+                                    "POST · " +
+                                      new Date(row.at)
+                                        .toISOString()
+                                        .slice(11, 23) +
+                                      " UTC · " +
+                                      (row.contentType || "No content type"),
+                                  ),
+                                h.div.class(cn("space-y-3 p-4")).children(
+                                  h.div
+                                    .class(
+                                      cn("flex flex-wrap items-center gap-3"),
+                                    )
+                                    .children(
+                                      h.span
+                                        .class(
+                                          cn("text-xs text-muted-foreground"),
+                                        )
+                                        .children(
+                                          new TextEncoder().encode(row.body)
+                                            .byteLength + " bytes",
+                                        ),
+                                      h.button
+                                        .attrs({
+                                          "data-format": String(index),
+                                          type: "button",
+                                          hidden: "",
+                                        })
+                                        .class(
+                                          buttonVariants({
+                                            variant: "outline",
+                                            size: "sm",
+                                          }),
+                                        )
+                                        .children("Format JSON"),
+                                      h.button
+                                        .attrs({
+                                          "data-copy": "raw-" + index,
+                                          type: "button",
+                                          hidden: "",
+                                        })
+                                        .class(
+                                          buttonVariants({
+                                            variant: "outline",
+                                            size: "sm",
+                                          }),
+                                        )
+                                        .children("Copy raw body"),
+                                    ),
+                                  h.pre
+                                    .attrs({
+                                      id: "raw-" + index,
+                                      // HTML parsing normalizes CRLF and replaces NUL. Restore these before copying or downloading.
+                                      "data-original":
+                                        row.body.includes("\r") ||
+                                        row.body.includes("\0")
+                                          ? encodeURIComponent(row.body)
+                                          : undefined,
+                                    })
+                                    .class(
+                                      cn(
+                                        "max-h-80 overflow-auto rounded-lg bg-muted p-4 text-sm break-all whitespace-pre-wrap",
+                                      ),
+                                    )
+                                    .children(h.span.children(row.body)),
+                                  !row.body &&
+                                    h.p
+                                      .class(
+                                        cn("text-sm text-muted-foreground"),
+                                      )
+                                      .children("(empty body)"),
+                                  h.pre
+                                    .attrs({
+                                      id: "formatted-" + index,
+                                      hidden: "",
+                                    })
+                                    .class(
+                                      cn(
+                                        "max-h-80 overflow-auto rounded-lg bg-muted p-4 text-sm break-all whitespace-pre-wrap",
+                                      ),
+                                    ),
+                                  BodyExport(
+                                    h,
+                                    "raw-" + index,
+                                    /^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(
+                                      row.contentType ?? "",
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ),
+                        ),
                       ),
                 ),
               h.div

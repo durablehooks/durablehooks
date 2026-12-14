@@ -1,5 +1,57 @@
 /** Progressive enhancement for the private page only. No credentials or
  * webhook bodies in JS state. Stop polling once the first request arrives. */
+import { enableDownloads } from "./BodyDownload.ts";
+import { formattedBody } from "./site/FormattedBody.ts";
+
+for (const raw of document.querySelectorAll<HTMLElement>("[data-original]")) {
+  raw.textContent = decodeURIComponent(raw.dataset.original!);
+  raw.removeAttribute("data-original");
+}
+// Without JavaScript the same requests are individually expandable.
+const list = document.getElementById("request-list");
+if (list) {
+  const buttons = list.querySelectorAll("button");
+  const select = (active: HTMLButtonElement) => {
+    for (const button of buttons) {
+      const request = document.getElementById(
+        button.getAttribute("aria-controls")!,
+      );
+      if (!(request instanceof HTMLDetailsElement)) continue;
+      const selected = active === button;
+      button.setAttribute("aria-pressed", String(selected));
+      request.hidden = !selected;
+      request.open = selected;
+      request.querySelector("summary")!.hidden = true;
+    }
+  };
+  for (const button of buttons) button.onclick = () => select(button);
+  if (buttons[0]) select(buttons[0]);
+  list.hidden = false;
+}
+enableDownloads();
+for (const button of document.querySelectorAll<HTMLButtonElement>(
+  "button[data-format]",
+)) {
+  const raw = document.getElementById("raw-" + button.dataset.format)!;
+  const formatted = document.getElementById(
+    "formatted-" + button.dataset.format,
+  )!;
+  button.hidden = false;
+  button.onclick = () => {
+    if (formatted.hidden) {
+      const text = formattedBody(raw.textContent ?? "");
+      if (text === undefined) {
+        button.textContent = "Can’t format this body";
+        button.disabled = true;
+        return;
+      }
+      formatted.textContent = text;
+    }
+    raw.hidden = !raw.hidden;
+    formatted.hidden = !raw.hidden;
+    button.textContent = raw.hidden ? "Show raw body" : "Format JSON";
+  };
+}
 for (const button of document.querySelectorAll<HTMLButtonElement>(
   "button[data-copy]",
 )) {

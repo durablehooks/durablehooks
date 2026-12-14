@@ -473,11 +473,92 @@ test("generate a payload, verify a signed sample and open the tester from the to
   expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
     await page.getByLabel("Raw request body").inputValue(),
   );
+  const generated = await page.getByLabel("Raw request body").inputValue();
+  await screen.getByRole("button", "Copy signature value").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature copied");
+  const value = await browser.evaluate(() => navigator.clipboard.readText());
   await screen.getByRole("link", "Signature verifier").tap();
+  await page.getByLabel("Example event").selectOption("shopify");
+  await expect(screen.getByRole("status")).toContainText("Signature generated");
+  await page.getByLabel("Raw request body").fill(generated);
+  await page.getByLabel("X-Shopify-Hmac-Sha256").fill(value);
+  await screen.getByRole("button", "Check signature").tap();
+  await expect(screen.getByRole("status")).toContainText("Signature matches");
   await screen.getByRole("button", "Generate sample").tap();
   await expect(screen.getByRole("status")).toContainText("Signature generated");
   await screen.getByRole("button", "Check signature").tap();
   await expect(screen.getByRole("status")).toContainText("Signature matches");
-  await screen.getByRole("link", "Tester").tap();
+  await screen.getByRole("link", "All tools").tap();
   await expect(screen.getByRole("button", "Get a test URL")).toBeVisible();
+});
+
+test("Stripe distinguishes stale timestamps from edits to the signed bytes", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/tools/signature-verifier#stripe");
+  const result = screen.getByRole("status");
+  await expect(result).toContainText("Signature matches");
+  await screen.getByRole("button", "Expired example").tap();
+  await expect(result).toContainText("Signature matches. Timestamp expired");
+  await screen.getByRole("button", "Check at example arrival time").tap();
+  await expect(result).toContainText("Checked at the supplied arrival time");
+  await screen.getByRole("button", "Change one byte").tap();
+  await expect(result).toContainText("Signature mismatch");
+  const page = liveSurface(chromium).page();
+  await page.getByLabel("Raw request body").fill("keep this body");
+  await page.getByLabel("Test signing secret").fill("keep this test secret");
+  await page.getByLabel("Example event").selectOption("github");
+  expect(await page.getByLabel("Raw request body").inputValue()).toBe(
+    "keep this body",
+  );
+  expect(await page.getByLabel("Test signing secret").inputValue()).toBe(
+    "keep this test secret",
+  );
+  await expect(result).toContainText("Ready to check");
+  await screen.getByRole("button", "Clear").tap();
+  expect(await page.getByLabel("Test signing secret").inputValue()).toBe("");
+  expect(await page.getByLabel("Raw request body").inputValue()).toBe("");
+});
+
+test("inspect and copy the raw body after formatting an untrusted request", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/tools");
+  await screen.getByRole("button", "Get a test URL").tap();
+  await expect(browser).toHaveURL("/inbox");
+  const url = await browser.evaluate(
+    () => document.querySelector("#capture")?.textContent ?? "",
+  );
+  const raw = '{"id":820982911946154508,"text":"<script>test</script>"}\r\n';
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: raw,
+  });
+  expect(response.status).toBe(200);
+  await screen.getByRole("link", "Refresh").tap();
+  await screen.getByRole("button", "Format JSON").tap();
+  await expect(
+    screen.getByText('"id": 820982911946154508', { exact: false }),
+  ).toBeVisible();
+  await liveSurface(chromium)
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: app.baseUrl,
+    });
+  await screen.getByRole("button", "Copy raw body").tap();
+  await expect(screen.getByRole("button", "Copied")).toBeVisible();
+  expect(await browser.evaluate(() => navigator.clipboard.readText())).toBe(
+    raw,
+  );
+  await screen.getByText("Try with cURL").tap();
+  const command = await browser.evaluate(
+    () => document.querySelector("[data-export] pre")?.textContent ?? "",
+  );
+  expect(command).toContain("--data-binary @body.json");
+  expect(command).not.toContain(url);
+  expect(command).not.toContain("script");
 });
