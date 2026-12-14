@@ -16,9 +16,18 @@ description: Choose a provider, test a handler on localhost or recover a failed 
 
 For senders using Svix, follow the [Clerk and Next.js](/docs/guides/clerk) or [Resend and Node.js](/docs/guides/resend) walkthrough.
 
+## My webhook failed
+
+- [Why does Stripe work locally but fail in production?](/docs/guides/stripe#why-does-my-stripe-webhook-work-locally-but-fail-in-production)
+- [How do I replay a failed Shopify webhook?](/docs/guides/shopify-replay)
+- [How do I receive webhooks behind a firewall?](/docs/guides/localhost#how-do-i-receive-webhooks-behind-a-firewall)
+
 ## I want to try a delivery
 
+- [Test a Stripe subscription without paying](/docs/guides/stripe-subscriptions).
+- [Receive Shopify webhooks on Cloudflare Workers](/docs/guides/cloudflare-workers).
+
 - [Test a webhook on localhost](/docs/guides/localhost) or [generate a sample in your browser](/tools/payload-generator).
-- [Use a coding agent](/docs/guides/agents) or [run the same checks in CI](/docs/guides/ci).
-- [Send one event to two apps](/docs/guides/fan-out) and [handle duplicates](/docs/guides/duplicates).
+- [Use a coding agent](/docs/guides/agents) or [test webhooks in GitHub Actions](/docs/guides/ci).
+- [Send one event to two apps](/docs/guides/fan-out) and [test webhook idempotency](/docs/guides/duplicates).
 - [Send signed webhooks to your customers](/docs/sending).

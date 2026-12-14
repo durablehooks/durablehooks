@@ -1,26 +1,52 @@
 ---
-title: Test webhook handlers in CI
-description: Fail a build when a valid Stripe event is rejected or a tampered one is accepted.
+title: How do I test webhooks in GitHub Actions?
+description: Run signed Stripe requests on the GitHub runner and fail the job on a missing route, a duplicate credit or an accepted forgery.
 ---
 
-Use an isolated job with an empty test database and outbound email disabled. Pin the Durablehooks CLI as a dev dependency. No provider credentials are needed.
+Start the app and the webhook sender in the same job. They can reach each other on localhost. You don’t need a public runner URL, a Stripe account or a production signing secret.
 
-Check `./node_modules/.bin/dh --version` first. The script below needs a version newer than 0.0.3. On 0.0.3 even expected rejections exit 1, so assert the attempt status in your test harness instead.
+## Prepare the test app
 
-## Prepare the handler
+Run `npm install --save-dev --save-exact durablehooks@0.0.6` and commit the lockfile. Adapt these two npm scripts to your app before adding the workflow.
 
-Run `./node_modules/.bin/dh dev stripe --to localhost:3000/billing --json` from the project directory. In the test harness read the returned `signingKeyFile` privately and pass its contents to the app as `STRIPE_WEBHOOK_SECRET`. Never echo the key or upload the session directory.
+- `start:test` starts the server with a fresh database and external sends disabled. Serve `GET /ready` once the database is ready. Verify `POST /billing` using [the raw body](/docs/guides/stripe) and `STRIPE_WEBHOOK_SECRET`.
+- `assert:one-credit` reads the same database and exits nonzero unless exactly one invoice credit exists. If a queue applies credits, wait for the worker to finish first.
 
-Start the app and wait for its readiness check. Run the following in the same directory.
+## Run the workflow
 
-```bash
-set -eu
-./node_modules/.bin/dh trigger stripe invoice.paid --dev --repeat 2 --json
-./node_modules/.bin/dh trigger stripe invoice.paid --dev --fault tampered --json
+Save this as `.github/workflows/webhooks.yml`. The [Node.js job](https://docs.github.com/en/actions/tutorials/build-and-test-code/nodejs) reads a disposable key from a file. Keep shell tracing off and exclude the session directory from artifacts.
+
+```text [webhooks.yml]
+name: Webhooks
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  stripe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: |
+          set -eu
+          dh=./node_modules/.bin/dh
+          key=$("$dh" dev stripe --to localhost:3000/billing --json | jq -er .signingKeyFile)
+          STRIPE_WEBHOOK_SECRET=$(cat "$key") npm run start:test &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://localhost:3000/ready
+          "$dh" trigger stripe invoice.paid --dev --repeat 2
+          npm run assert:one-credit
+          "$dh" trigger stripe invoice.paid --dev --fault tampered
+          npm run assert:one-credit
 ```
 
-## Assert the result
+## Why did the job fail?
 
-The first command expects successful responses. Query the test database for exactly one credit. The second expects a rejection (400, 401 or 403). Check the count again. If the route returns 404, the test should fail, even though the request did no work.
+A refused connection points to startup or the port. A 404 means the runner reached a server but missed the route. The first trigger requires two 2xx responses. The tampered trigger expects 400, 401 or 403. Check the rejection reason in the test app so a validation error cannot mask a missing signature check.
 
-Stop the app and discard the workspace. Keep [managed deliveries](/docs/local-development#receive-real-webhooks) in a separate test so CI can run offline after installation.
+If the first assertion finds two credits, [test the transaction under concurrent delivery](/docs/guides/duplicates). Keep [real provider deliveries](/docs/local-development#receive-real-webhooks) in a separate test.

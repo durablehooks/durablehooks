@@ -240,6 +240,23 @@ describe("every page", () => {
           ].includes(path) &&
             reference === "mailto:hello@durablehooks.com") ||
           reference.startsWith(Links.repository) ||
+          (path === "/docs/guides/stripe" &&
+            reference === "https://docs.stripe.com/webhooks") ||
+          (path === "/docs/guides/stripe-subscriptions" &&
+            (reference === "https://docs.stripe.com/billing/testing" ||
+              reference === "https://docs.stripe.com/testing")) ||
+          (path === "/docs/guides/shopify-replay" &&
+            (reference ===
+              "https://shopify.dev/docs/apps/build/webhooks/troubleshoot" ||
+              reference === "https://shopify.dev/docs/apps/build/webhooks")) ||
+          (path === "/docs/guides/cloudflare-workers" &&
+            (reference ===
+              "https://developers.cloudflare.com/workers/runtime-apis/handlers/fetch/" ||
+              reference ===
+                "https://developers.cloudflare.com/workers/configuration/secrets/")) ||
+          (path === "/docs/guides/ci" &&
+            reference ===
+              "https://docs.github.com/en/actions/tutorials/build-and-test-code/nodejs") ||
           (path === "/docs/guides/clerk" &&
             reference ===
               "https://clerk.com/docs/reference/backend/verify-webhook") ||

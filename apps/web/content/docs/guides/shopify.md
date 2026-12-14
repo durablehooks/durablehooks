@@ -29,6 +29,10 @@ A hex digest can look plausible and still fail every time. Shopify sends Base64,
 
 Try the [signature verifier](/tools/signature-verifier) with sample data. Generate a signature, add a space to the body and check again. Even if the JSON means the same thing, the signature changes.
 
+## What if verification passed but the order is missing?
+
+[Find and replay the failed Shopify delivery](/docs/guides/shopify-replay). For a Fetch handler, [test Shopify on Cloudflare Workers](/docs/guides/cloudflare-workers).
+
 ## Test locally
 
 [Install the CLI](/docs/cli#install-the-cli). Run the first command, load the printed development key in your app and start the handler. Run the triggers in a second terminal in the same directory.
