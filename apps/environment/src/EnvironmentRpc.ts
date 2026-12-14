@@ -133,6 +133,7 @@ import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import type { RuntimeContext } from "alchemy";
 import type { TermsWire } from "./Terms.ts";
+import { Saved } from "@durablehooks/api/Sandbox";
 import { type Effect, Schema } from "effect";
 
 /** Trusted dispatcher metadata, separate from the public event payload. */
@@ -284,7 +285,12 @@ type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
   RuntimeContext
 >;
 
+export const WorkspaceWire = Schema.NullOr(Saved);
 export interface EnvironmentRpc {
+  readonly workspace: (
+    input: typeof WorkspaceWire.Type,
+    create: boolean,
+  ) => Call<typeof WorkspaceWire>;
   /**
    * Stores one incoming webhook, with a delivery for every destination the
    * environment's routing connects its source to. If routing says how the

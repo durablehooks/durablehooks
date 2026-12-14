@@ -43,3 +43,13 @@ if (waiting) {
   };
   setTimeout(() => void poll(), 3000);
 }
+
+const eventChoice = document.querySelector<HTMLSelectElement>(
+  "select#event[data-base]",
+);
+if (eventChoice)
+  eventChoice.onchange = () => {
+    location.assign(
+      eventChoice.dataset.base + encodeURIComponent(eventChoice.value),
+    );
+  };

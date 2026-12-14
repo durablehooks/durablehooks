@@ -21,13 +21,11 @@ Durable Object with no tenant or forwarding rights. Before expiry, a signed-in
 reader can choose **Keep this URL** in Activity or run `dh inbox --keep -e <environment-id>` for an environment they manage. This binds the write address once to that environment. Only
 future requests enter routing, billing and retention. Private test history
 expires on its original clock. The CLI requires a session and its own reader for the same API.
-The same private reader can try both products in a sandbox. Signed test events and
-outgoing publications use an isolated environment with internal example apps,
-manual replay and no external effects. The first Billing attempt returns a temporary 503. Replaying it needs no setup. Each sandbox shares its inbox deadline
-and allows 25 incoming examples, 25 publications or replays and 100 changes,
-including resets. The address can be kept. After a publication, Activity offers the example recipient and topic as an editable subscriber draft with no URL. Example settings, delivery
-records and credentials never become production routing. An agent can run an
-independent exercise with `dh sandbox check --json`.
+
+A temporary workspace uses that reader and the dashboard shell. Edit an event, choose internal test destinations, check signatures, publish and replay. Test events use an isolated delivery engine. Billing returns a temporary 503 on its first attempt. The hour allows 25 incoming examples, 25 sends or replays and 100 changes. The CLI can pair its workspace with a browser using a single-use code. Independent checks still get their own reader.
+
+After signing in, a manager can explicitly save the URL and latest test configuration, including the edited payloads, into an environment. Each environment has one test workspace. Its configuration follows environment deletion. Its internal attempts and test allowances reset on the UTC hour. Captured requests, guest delivery history and signing keys never migrate. Keeping only the URL remains available. Live destinations require separate confirmation.
+
 For sending, `init send` writes a local subscriber
 configuration without changing a remote environment. With an active local
 handler, remote `dh apply` requires a preview and explicit confirmation bound

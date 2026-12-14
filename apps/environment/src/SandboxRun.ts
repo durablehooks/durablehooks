@@ -14,25 +14,31 @@ type Client = ReturnType<typeof EnvironmentClient.make>;
 const billing = "https://billing.example.com/events";
 const analytics = "https://analytics.example.com/events";
 const subscriber = "https://subscriber.example.com/events";
-const routing = Schema.decodeUnknownSync(RoutingDefinition)({
-  sources: { polar: { verify: "polar" } },
-  destinations: {
-    billing: { url: billing, retries: 0 },
-    analytics: { url: analytics, retries: 0 },
-    "acme.main": { url: subscriber, events: ["invoice.paid"], retries: 0 },
-  },
-  connections: [
-    { source: "polar", destination: "analytics" },
-    { source: "polar", destination: "billing" },
-  ],
-});
+const routing = ({ provider, route }: Trial.Config) =>
+  Schema.decodeUnknownSync(RoutingDefinition)({
+    sources: { [provider]: { verify: provider } },
+    destinations: {
+      billing: { url: billing, retries: 0 },
+      analytics: { url: analytics, retries: 0 },
+      "acme.main": { url: subscriber, events: ["invoice.paid"], retries: 0 },
+    },
+    connections: [
+      ...(route === "billing"
+        ? []
+        : [{ source: provider, destination: "analytics" }]),
+      ...(route === "analytics"
+        ? []
+        : [{ source: provider, destination: "billing" }]),
+    ],
+  });
 
 export const configure = Effect.fn("Sandbox.configure")(function* (
   client: Client,
+  config: Trial.Config,
 ) {
-  yield* client.applyRouting(routing);
+  yield* client.applyRouting(routing(config));
   yield* client.setSourceSecret({
-    source: "polar",
+    source: config.provider,
     secret: SigningSecret.make(
       "whsec_" + Base64.encode(crypto.getRandomValues(new Uint8Array(32))),
     ),
@@ -54,20 +60,24 @@ export const exercise = Effect.fn("Sandbox.exercise")(function* (
         recipient: "acme",
         id: "invoice_" + state.revision,
         type: "invoice.paid",
-        data: { amount: 1500, currency: "usd" },
+        data: yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(Schema.Json),
+        )(state.config.outgoing),
       }),
     );
     jobs = event.deliveries;
   } else if (action === "receive" || action === "tamper") {
     const event = yield* client.testEvent({
-      source: "polar",
-      headers: { "content-type": "application/json" },
-      body: new TextEncoder().encode(
-        JSON.stringify({
-          type: "subscription.active",
-          data: { id: "sub_" + state.revision, status: "active" },
-        }),
-      ),
+      source: state.config.provider,
+      headers: {
+        "content-type": "application/json",
+        ...(state.config.provider === "github"
+          ? { "x-github-event": state.config.event }
+          : state.config.provider === "shopify"
+            ? { "x-shopify-topic": state.config.event }
+            : {}),
+      },
+      body: new TextEncoder().encode(state.config.body),
       fault: action === "tamper" ? "tampered" : null,
     });
     if (event.held) updated.held++;
@@ -117,7 +127,27 @@ export const exercise = Effect.fn("Sandbox.exercise")(function* (
       }),
     });
     if (outcome === "Access granted") updated.grants++;
-    updated.attempts = [...updated.attempts, { id, app, status, outcome }];
+    updated.attempts = [
+      ...updated.attempts,
+      {
+        id,
+        app,
+        status,
+        outcome,
+        event:
+          app === "Subscriber"
+            ? "invoice.paid"
+            : action === "replay"
+              ? (Trial.latestBilling(state)?.event ?? state.config.event)
+              : state.config.event,
+        source:
+          app === "Subscriber"
+            ? "acme"
+            : action === "replay"
+              ? (Trial.latestBilling(state)?.source ?? state.config.provider)
+              : state.config.provider,
+      },
+    ];
   }
   return updated;
 });

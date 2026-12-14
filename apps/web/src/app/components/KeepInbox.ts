@@ -11,7 +11,7 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { AppRoute, href } from "../routes.ts";
 import { TextLink } from "#ui/link";
-import { Button } from "#ui/button";
+import { Button, buttonVariants } from "#ui/button";
 
 class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
   success: Schema.NullOr(Offer),
@@ -36,25 +36,51 @@ class GetOffer extends Query.Service<GetOffer>()("inbox/GetOffer", {
   );
 }
 
+class HasWorkspace extends Query.Service<HasWorkspace>()("inbox/HasWorkspace", {
+  args: { environmentId: EnvironmentId },
+  success: Schema.Boolean,
+  error: Schema.Never,
+  staleTime: "0 seconds",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient;
+      return ({ environmentId }) =>
+        client
+          .get("/inbox/workspace?exists=1&environment=" + environmentId)
+          .pipe(
+            Effect.map((r) => r.status === 204),
+            Effect.orElseSucceed(() => false),
+          );
+    }),
+  );
+}
 const Message = UiSchema.TaggedEnum({
-  ClickedKeep: {},
-  Kept: { source: Schema.String },
+  ClickedKeep: { workspace: Schema.Boolean },
+  Kept: { source: Schema.String, kept: Schema.Boolean },
   Failed: {},
   Dismissed: {},
 });
 class Claim extends Command.Service<Claim>()("inbox/Claim", {
-  args: { environmentId: EnvironmentId, address: Address },
+  args: {
+    environmentId: EnvironmentId,
+    address: Address,
+    revision: Schema.NullOr(Schema.Int),
+  },
   success: Message,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
-      return ({ environmentId, address }) =>
+      return ({ environmentId, address, revision }) =>
         client
           .execute(
             HttpClientRequest.post(offer).pipe(
               HttpClientRequest.setHeaders({
                 "x-inbox-address": address,
+                ...(revision === null
+                  ? {}
+                  : { "x-keep-revision": String(revision) }),
                 "x-environment-id": environmentId,
               }),
             ),
@@ -62,7 +88,10 @@ class Claim extends Command.Service<Claim>()("inbox/Claim", {
           .pipe(
             Effect.map((response) =>
               response.status === 204
-                ? Message.Kept({ source: sourceOf(address) })
+                ? Message.Kept({
+                    source: sourceOf(address),
+                    kept: revision !== null,
+                  })
                 : Message.Failed(),
             ),
             Effect.orElseSucceed(() => Message.Failed()),
@@ -79,37 +108,59 @@ export const KeepInboxNoDeps = Html.component({
   }),
   model: Schema.Struct({
     dismissed: Schema.Boolean,
+    kept: Schema.Boolean,
     failed: Schema.Boolean,
     source: Schema.NullOr(Schema.String),
   }),
   restore: false,
   message: Message,
-  queries: { offer: { query: GetOffer, args: (_) => ({}) } },
+  queries: {
+    saved: {
+      query: HasWorkspace,
+      args: ($) => ({ environmentId: $.props.environmentId }),
+    },
+    offer: { query: GetOffer, args: (_) => ({}) },
+  },
 }).make({
-  init: () => ({ dismissed: false, failed: false, source: null }),
+  init: () => ({ dismissed: false, kept: false, failed: false, source: null }),
   update: {
-    ClickedKeep: ($) => {
+    ClickedKeep: ($, { workspace }) => {
       const inbox = $.queries.offer;
       return AsyncResult.isSuccess(inbox) && inbox.value && !$.model.source
         ? $.evolve({ failed: false }).run(
             Claim.make({
               environmentId: $.props.environmentId,
               address: inbox.value.address,
+              revision: workspace ? (inbox.value.revision ?? null) : null,
             }),
           )
         : $.model;
     },
-    Kept: ($, { source }) => $.evolve({ source }),
+    Kept: ($, { source, kept }) => $.evolve({ source, kept }),
     Failed: ($) => $.evolve({ failed: true }),
     Dismissed: ($) => $.evolve({ dismissed: true }),
   },
   view: (h, model) => {
     const inbox = h.queries.offer;
+    const saved =
+      model.kept ||
+      (AsyncResult.isSuccess(h.queries.saved) && h.queries.saved.value);
+    const link = () =>
+      h.a
+        .attr("href", "/inbox/workspace?environment=" + h.props.environmentId)
+        .class(
+          buttonVariants({ variant: "outline", size: "sm", class: cn("mb-3") }),
+        )
+        .children("Open test workspace");
+    const canSave =
+      !saved &&
+      AsyncResult.isSuccess(inbox) &&
+      inbox.value?.revision !== undefined;
     if (
       model.dismissed ||
       (!model.source && (!AsyncResult.isSuccess(inbox) || !inbox.value))
     )
-      return h.div.attr("hidden", "");
+      return saved ? link() : h.div.attr("hidden", "");
     return h.div
       .class(
         cn(
@@ -149,6 +200,14 @@ export const KeepInboxNoDeps = Html.component({
                 }),
               ),
             }).children("Review invoice.paid subscriber"),
+          saved && link(),
+          !model.source &&
+            canSave &&
+            h.p
+              .class(cn("text-muted-foreground"))
+              .children(
+                "Save workspace also keeps your last test payloads and test routes here. Only keep synthetic data. Captured requests expire.",
+              ),
           model.failed &&
             h.p
               .attr("role", "alert")
@@ -165,11 +224,19 @@ export const KeepInboxNoDeps = Html.component({
           Button(h, {
             size: "sm",
             loading: h.isRunning(Claim),
-            onPress: Message.ClickedKeep(),
+            onPress: Message.ClickedKeep({ workspace: false }),
+            variant: canSave ? "outline" : "default",
           }).children("Keep this URL"),
+        !model.source &&
+          canSave &&
+          Button(h, {
+            size: "sm",
+            loading: h.isRunning(Claim),
+            onPress: Message.ClickedKeep({ workspace: true }),
+          }).children("Save workspace"),
       );
   },
 });
 export const KeepInbox = KeepInboxNoDeps.pipe(
-  Component.provide([GetOffer.layer, Claim.layer]),
+  Component.provide([GetOffer.layer, HasWorkspace.layer, Claim.layer]),
 );

@@ -263,6 +263,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         if (
           url.pathname === "/inbox" ||
           url.pathname === "/inbox/claim" ||
+          url.pathname === "/inbox/pair" ||
           url.pathname === Inbox.sandboxPath ||
           url.pathname === Inbox.runPath
         )

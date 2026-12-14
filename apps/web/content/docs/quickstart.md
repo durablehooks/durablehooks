@@ -5,11 +5,13 @@ description: Connect a provider and confirm that a signed event reaches your app
 
 ## Try a webhook in your browser
 
-Choose **Open sandbox** in [Get started](/start). Send a signed event. Billing returns 503 on its first attempt. Choose **Replay failed delivery**, then **Test duplicate handling**. You should see two successful Billing attempts and one access grant. Under **More tests**, try **Tamper with body** to see verification stop a request before delivery, or switch to **Send** to publish an invoice to an example subscriber.
+Choose **Try Durablehooks** in [Get started](/start). Edit a Stripe, GitHub, Shopify or Polar example and send it. The first Billing attempt returns 503. Replay just that delivery, then replay again to check for duplicate access grants. **Connections** changes which example apps receive your tests. **Send** publishes an invoice to an example subscriber.
 
-Your one-hour sandbox allows 25 incoming examples, 25 publications or replays combined and 100 changes in total. Reset keeps these counts. The example apps run internally with manual replays. They never receive your inbox contents.
+Copy your URL to receive a test POST. Open **Receive** and refresh to inspect the body, content type and time. **Test this JSON** copies a small JSON capture into the editor. Captures are unverified. Your sender’s secrets and headers are unnecessary. Use only test data.
 
-Open **Inbox** to receive up to 20 real test requests. Sign in from the same browser and choose **Keep this URL** in Activity before expiry to use the address in production. Only future traffic moves. Configure real forwarding in the workspace. If you published an example, choose **Review invoice.paid subscriber** to edit the recipient and topic, enter your endpoint and confirm future deliveries. Nothing is sent on signup.
+Each temporary workspace lasts an hour and allows 20 captures, 25 incoming examples, 25 publications or replays combined and 100 changes. Test events stay inside Durablehooks. The editor accepts JSON up to 8,192 characters.
+
+Choose **Save workspace** and sign in. In Activity, choose **Save workspace** to keep the incoming URL, test routes and latest test payloads, or **Keep this URL** for the address alone. Only future requests enter live Activity and count toward usage. Captures and test history expire. **Open test workspace** returns to your saved configuration. Real destinations require separate setup.
 
 ## Try a signed event locally
 

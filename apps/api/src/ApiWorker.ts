@@ -1468,8 +1468,13 @@ export default ApiWorker.make(
     return {
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(Api),
-        GuestInboxes.layer(guests, ingest, principals, web, (id) =>
-          sandboxes.getByName(id),
+        GuestInboxes.layer(
+          guests,
+          ingest,
+          principals,
+          web,
+          (id) => sandboxes.getByName(id),
+          (id) => EnvironmentClient.make(objects, id),
         ),
         signInRoutes,
         webhook,

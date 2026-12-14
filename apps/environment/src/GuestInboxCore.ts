@@ -1,6 +1,7 @@
 /** One fixed expiry, independent of activity. Serialise the quota check
  * through the write, and commit each capture and count in a single put.
  * Separate keys keep every value below the storage limit. */
+import { Saved } from "@durablehooks/api/Sandbox";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { ObjectStorage } from "./ObjectStorage.ts";
 import {
@@ -12,6 +13,11 @@ import * as Alarm from "./Alarm.ts";
 import type { AlarmStore } from "./AlarmStore.ts";
 import { Clock, Effect, Schema, Semaphore } from "effect";
 
+const Pairing = Schema.Struct({
+  hash: Schema.String,
+  sealed: Schema.String,
+  until: Schema.Number,
+});
 const State = Schema.Struct({ expires: Schema.Number, count: Schema.Number });
 export const make = (
   storage: Pick<
@@ -42,6 +48,36 @@ export const make = (
       return state.expires > (yield* Clock.currentTimeMillis) ? state : null;
     });
     return {
+      pair: (hash: string, sealed: string) =>
+        serial(
+          Effect.gen(function* () {
+            if ((yield* target) || !(yield* active)) return false;
+            yield* storage.put("pair", {
+              hash,
+              sealed,
+              until: (yield* Clock.currentTimeMillis) + 300000,
+            });
+            return true;
+          }),
+        ),
+      redeem: (hash: string) =>
+        serial(
+          Effect.gen(function* () {
+            if ((yield* target) || !(yield* active)) return null;
+            const value = yield* storage.get("pair");
+            if (value === undefined) return null;
+            const pair = yield* Schema.decodeUnknownEffect(Pairing)(value).pipe(
+              Effect.orDie,
+            );
+            if (
+              pair.hash !== hash ||
+              pair.until <= (yield* Clock.currentTimeMillis)
+            )
+              return null;
+            yield* storage.deleteMany(["pair"]);
+            return pair.sealed;
+          }),
+        ),
       activeUntil: () =>
         serial(
           Effect.gen(function* () {
@@ -49,13 +85,26 @@ export const make = (
           }),
         ),
       target: () => serial(target),
-      claim: (environmentId: EnvironmentId) =>
+      pending: (environmentId: EnvironmentId) =>
+        serial(
+          Effect.gen(function* () {
+            if ((yield* target) !== environmentId || !(yield* active))
+              return null;
+            return yield* Schema.decodeUnknownEffect(Schema.NullOr(Saved))(
+              (yield* storage.get("pending")) ?? null,
+            ).pipe(Effect.orDie);
+          }),
+        ),
+      claim: (environmentId: EnvironmentId, saved?: Saved) =>
         serial(
           Effect.gen(function* () {
             const existing = yield* target;
             if (existing !== null) return existing === environmentId;
             if (!(yield* active)) return false;
-            yield* storage.put("target", environmentId);
+            yield* storage.putAll({
+              target: environmentId,
+              ...(saved ? { pending: saved } : {}),
+            });
             return true;
           }),
         ),
@@ -115,6 +164,8 @@ export const make = (
                 ? storage.deleteAll
                 : storage.deleteMany([
                     "inbox",
+                    "pending",
+                    "pair",
                     ...Array.from({ length: maxRequests }, (_, i) =>
                       String(i + 1),
                     ),

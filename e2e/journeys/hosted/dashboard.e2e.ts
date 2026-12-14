@@ -63,10 +63,11 @@ browserJourney(
 
       // Try Send before signing in. No tenant credentials or sends.
       yield* page.navigate(hosted.webUrl + "/start");
-      yield* page.activate("button", "Open sandbox");
+      yield* page.activate("button", "Try Durablehooks");
       yield* page.activate("link", "Send");
+      yield* page.fill("textarea[name=outgoing]", '{"amount":9701}');
       yield* page.activate("button", "Publish invoice.paid");
-      yield* page.says("Subscriber received invoice.paid");
+      yield* page.says("acme / invoice.paid");
       // The hosted test stack admits individual addresses by invitation.
       yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
       yield* page.says("Create your account");
@@ -86,7 +87,7 @@ browserJourney(
       )?.[1];
       expect(environment).toBeDefined();
       yield* page.says("Review invoice.paid subscriber");
-      yield* page.activate("button", "Keep this URL");
+      yield* page.activate("button", "Save workspace");
       yield* page.says("Your URL is now permanent");
       yield* page.activate("link", "Review invoice.paid subscriber");
       yield* page.shows("[data-slot=sending-form]");
@@ -94,6 +95,13 @@ browserJourney(
       expect(yield* page.inputValue("input[name=type]")).toBe("invoice.paid");
       expect(yield* page.inputValue("input[name=url]")).toBe("");
       yield* page.navigate(hosted.webUrl + address);
+      yield* page.activate("link", "Open test workspace");
+      yield* page.says("Test an incoming webhook");
+      yield* page.activate("link", "Send");
+      expect(yield* page.inputValue("textarea[name=outgoing]")).toContain(
+        "9701",
+      );
+      yield* page.activate("link", "Back to Activity");
       const capture = yield* page.shows("[data-slot=capture-url]");
       expect(capture.startsWith(`${hosted.ingestUrl}/in/`)).toBe(true);
       expect(capture.endsWith("/inbox")).toBe(true);

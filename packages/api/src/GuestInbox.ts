@@ -10,14 +10,22 @@ export const maxBytes = 32768;
 const opaque = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
 export const Reader = opaque.pipe(Schema.brand("GuestReader"));
 export const Address = opaque.pipe(Schema.brand("GuestAddress"));
+export const pairPath = `${path}/pair` as const;
+export const Pair = Schema.Struct({
+  code: Schema.String.check(
+    Schema.isPattern(/^[a-zA-Z0-9_-]{43}\.[a-zA-Z0-9_-]{43}$/),
+  ),
+});
 export const claimPath = `${path}/claim` as const;
 export const offer = "/inbox/claim";
 export const Offer = Schema.Struct({
   url: Schema.String,
   address: Address,
+  revision: Schema.optionalKey(Schema.Int),
   sendDraft: Schema.optionalKey(Schema.Boolean),
 });
 export const Claim = Schema.Struct({
+  revision: Schema.optionalKey(Schema.Int),
   reader: Reader,
   address: Address,
   environmentId: EnvironmentId,

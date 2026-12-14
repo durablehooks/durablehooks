@@ -1,12 +1,12 @@
-/** Fixed exercises shared by the guest API, terminal and private inbox.
- * No action accepts a URL, key, arbitrary body or tenant identifier. */
+/** A test workspace can sign edited JSON but only deliver it to internal receivers. */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { Schema } from "effect";
-import { path as inbox } from "./GuestInbox.ts";
+import { Option, Schema } from "effect";
+import { Address, path as inbox } from "./GuestInbox.ts";
 
 export const path = `${inbox}/sandbox` as const;
 export const actions = [
   "status",
+  "configure",
   "receive",
   "tamper",
   "send",
@@ -19,8 +19,52 @@ export const Action = Schema.Literals(actions);
 export type Action = typeof Action.Type;
 export const limit = 25;
 export const maxChanges = 100;
+export const Provider = Schema.Literals([
+  "stripe",
+  "github",
+  "shopify",
+  "polar",
+]);
+export const Route = Schema.Literals(["both", "billing", "analytics"]);
+export const Topic = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/),
+);
+const payload = Schema.String.check(
+  Schema.isMaxLength(8192),
+  Schema.makeFilter(
+    (text) =>
+      Option.isSome(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))(text),
+      ) || "Use valid JSON",
+  ),
+);
+export const Config = Schema.Struct({
+  provider: Provider,
+  event: Topic,
+  body: payload,
+  route: Route,
+  outgoing: payload,
+});
+export type Config = typeof Config.Type;
+export const defaults: Config = {
+  provider: "polar",
+  event: "subscription.active",
+  body: '{"type":"subscription.active","data":{"id":"sub_test","status":"active"}}',
+  route: "both",
+  outgoing: '{"amount":1500,"currency":"usd"}',
+};
+export const Saved = Schema.Struct({
+  address: Address,
+  config: Config,
+  protected: Schema.Boolean,
+  sendDraft: Schema.Boolean,
+});
+export type Saved = typeof Saved.Type;
+
 export const Attempt = Schema.Struct({
   id: DeliveryId,
+  event: Topic,
+  source: Schema.String,
   app: Schema.Literals(["Billing", "Analytics", "Subscriber"]),
   status: Schema.Literals([204, 503]),
   outcome: Schema.Literals([
@@ -32,6 +76,7 @@ export const Attempt = Schema.Struct({
   ]),
 });
 export const State = Schema.Struct({
+  config: Config,
   expires: Schema.Number,
   revision: Schema.Int,
   receive: Schema.Int,
@@ -45,6 +90,7 @@ export const State = Schema.Struct({
 });
 export type State = typeof State.Type;
 export const initial = (expires: number): State => ({
+  config: defaults,
   expires,
   revision: 0,
   receive: 0,

@@ -2255,7 +2255,7 @@ test(
         },
       });
     const sandbox = () =>
-      api.get(webUrl + "/inbox/sandbox", { headers: { cookie: reader } });
+      api.get(webUrl + "/inbox/workspace", { headers: { cookie: reader } });
     const trial = yield* sandbox();
     const page = yield* trial.text;
     expect(page.includes("Send test webhook")).toBe(true);
@@ -2264,7 +2264,7 @@ test(
     expect(trial.headers["x-robots-tag"]).toBe("noindex");
     expect(trial.headers["cache-control"]).toContain("no-store");
     expect(
-      (yield* api.post(webUrl + "/inbox/sandbox/run", {
+      (yield* api.post(webUrl + "/inbox/workspace/run", {
         headers: { cookie: reader, origin: "https://example.invalid" },
       })).status,
     ).toBe(403);

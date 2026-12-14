@@ -100,17 +100,30 @@ export default Sandbox.make(
               Effect.orDie,
             );
       });
-      const execute: SandboxRpc["run"] = (expires, action, revision) =>
+      const execute: SandboxRpc["run"] = (
+        expires,
+        action,
+        revision,
+        config,
+        saved,
+      ) =>
         serial(
           Effect.gen(function* () {
             const previous = yield* read;
-            const current = previous ?? Trial.initial(expires);
+            const initial = {
+              ...Trial.initial(expires),
+              ...(saved
+                ? { config: saved.config, protected: saved.protected }
+                : {}),
+            };
+            const current = previous ?? initial;
             if (
               current.expires !== expires ||
               expires <= (yield* Clock.currentTimeMillis)
             )
               return 404 as const;
             if (action === "status") return current;
+            if (action === "configure" && !config) return 409 as const;
             if (
               current.revision !== revision ||
               (action === "replay" &&
@@ -137,23 +150,32 @@ export default Sandbox.make(
               revision: revision + 1,
             };
             yield* storage.put("sandbox", reserved);
-            let result: Trial.State = { ...reserved, last: action };
+            let result: Trial.State = {
+              ...reserved,
+              last: action,
+              config: config ?? current.config,
+            };
             if (action === "reset")
               result = {
-                ...Trial.initial(expires),
+                ...initial,
                 receive,
                 send,
                 revision: revision + 1,
               };
             else if (action === "protect" || action === "unprotect")
               result = { ...result, protected: action === "protect" };
-            else {
+            else if (action !== "configure") {
               const client = yield* open;
-              if (!(yield* storage.get("configured"))) {
-                yield* Run.configure(client).pipe(Effect.orDie);
-                yield* storage.put("configured", true);
+              const routing =
+                result.config.provider + "/" + result.config.route;
+              if (
+                (yield* storage.get("configured")) !== routing &&
+                action !== "replay"
+              ) {
+                yield* Run.configure(client, result.config).pipe(Effect.orDie);
+                yield* storage.put("configured", routing);
               }
-              result = yield* Run.exercise(client, reserved, action).pipe(
+              result = yield* Run.exercise(client, result, action).pipe(
                 Effect.orDie,
               );
             }

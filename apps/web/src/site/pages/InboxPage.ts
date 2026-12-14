@@ -66,9 +66,9 @@ export const InboxPage = Html.component({
           ? h.div.class(cn("grid min-w-0 gap-5")).children(
               snippet("capture", inbox.url, "Copy URL"),
               h.a
-                .attr("href", "/inbox/sandbox")
+                .attr("href", "/inbox/workspace")
                 .class(cn("text-sm font-medium text-link hover:underline"))
-                .children("Replay a failed delivery in the sandbox →"),
+                .children("Open workspace →"),
               h.p
                 .class(cn("text-sm text-muted-foreground"))
                 .children(

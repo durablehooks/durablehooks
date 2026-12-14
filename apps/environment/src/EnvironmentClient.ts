@@ -67,6 +67,7 @@ import {
   DeliveryPageWire,
   DeliveryWire,
   DispatchJobWire,
+  WorkspaceWire,
   type EnvironmentRpc,
   type RouteOrigin,
   IssuePageWire,
@@ -225,6 +226,10 @@ export const make = <Stub extends EnvironmentStub>(
     );
 
   return {
+    workspace: (input: typeof WorkspaceWire.Type = null, create = false) =>
+      reachable(stub.workspace(input, create)).pipe(
+        Effect.flatMap(decode(WorkspaceWire)),
+      ),
     publish: (input: Publication, origin?: typeof RouteOrigin.Type) =>
       reachable(stub.publish(environmentId, input, origin)).pipe(
         Effect.flatMap(decodeReceived),

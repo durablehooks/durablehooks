@@ -1,10 +1,13 @@
 /** A private, uncached page. Exchange the path-scoped browser cookie for
  * a bearer token only on the internal binding. Only a claim also requires the signed-in session. */
 import * as Trial from "@durablehooks/api/Sandbox";
-import { SandboxPage } from "../site/pages/SandboxPage.ts";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { WorkspacePage, View } from "../app/pages/WorkspacePage.ts";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import * as Fresh from "@durablehooks/fixtures/Fresh";
 import * as Guest from "@durablehooks/api/GuestInbox";
 import { HtmlServer } from "@effect/ui/html";
-import { Effect, Option, Schema } from "effect";
+import { DateTime, Effect, Option, Schema } from "effect";
 import {
   HttpClient,
   HttpClientRequest,
@@ -24,12 +27,13 @@ const headers = {
   "x-robots-tag": "noindex",
 };
 const cookie = "dh-guest-inbox";
-export const sandboxPath = "/inbox/sandbox";
+export const sandboxPath = "/inbox/workspace";
 export const runPath = sandboxPath + "/run";
 const submitted = Schema.Struct({
   address: Guest.Address,
   action: Trial.Action,
   revision: Schema.NumberFromString,
+  ...Trial.Config.fields,
 });
 
 export const respond = Effect.fn("Inbox.respond")(
@@ -75,6 +79,40 @@ export const respond = Effect.fn("Inbox.respond")(
         request.headers["origin"] !== address.value.origin)
     )
       return HttpServerResponse.empty({ status: 403, headers });
+    if (Option.isSome(address) && address.value.pathname === "/inbox/pair") {
+      if (request.method !== "POST")
+        return HttpServerResponse.empty({ status: 405, headers });
+      const input = yield* HttpServerRequest.schemaBodyUrlParams(
+        Guest.Pair,
+      ).pipe(Effect.option);
+      const invalid = () =>
+        HttpServerResponse.text(
+          "Invalid or expired code. Run dh sandbox pair again.",
+          { status: 400, headers },
+        );
+      if (Option.isNone(input)) return invalid();
+      const response = yield* api.execute(
+        HttpClientRequest.post(Guest.pairPath).pipe(
+          HttpClientRequest.bodyJsonUnsafe(input.value),
+        ),
+      );
+      if (response.status !== 200) return invalid();
+      const result = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ reader: Guest.Reader }),
+      )(yield* response.json);
+      return HttpServerResponse.redirect(sandboxPath, {
+        status: 303,
+        headers,
+      }).pipe(
+        HttpServerResponse.setCookieUnsafe(cookie, result.reader, {
+          httpOnly: true,
+          secure: address.value.protocol === "https:",
+          path: "/inbox",
+          sameSite: "lax",
+          maxAge: "1 hour",
+        }),
+      );
+    }
     const key = Schema.decodeUnknownOption(Guest.Reader)(
       request.cookies[cookie],
     );
@@ -83,17 +121,198 @@ export const respond = Effect.fn("Inbox.respond")(
     const sandbox =
       running ||
       (Option.isSome(address) && address.value.pathname === sandboxPath);
-    const sending =
-      Option.isSome(address) &&
-      address.value.searchParams.get("view") === "send";
+    const params = Option.isSome(address)
+      ? address.value.searchParams
+      : new URLSearchParams();
+    const view = Option.getOrElse(
+      Schema.decodeUnknownOption(View)(params.get("view")),
+      () => "activity" as const,
+    );
+    const target = Schema.decodeUnknownOption(EnvironmentId)(
+      params.get("environment"),
+    );
+    const importing =
+      sandbox && !running && request.method === "POST" && params.has("import");
     const redirect = () =>
       HttpServerResponse.redirect(
-        sandbox ? sandboxPath + (sending ? "?view=send" : "") : "/inbox",
-        {
-          status: 303,
-          headers,
-        },
+        sandbox
+          ? sandboxPath + (view === "activity" ? "" : "?view=" + view)
+          : "/inbox",
+        { status: 303, headers },
       );
+    const workspace = Effect.fnUntraced(function* (anonymous?: {
+      reader: typeof Guest.Reader.Type;
+      inbox: typeof Guest.Inbox.Type;
+    }) {
+      const environment = Option.getOrNull(target);
+      const call = (
+        action: Trial.Action,
+        revision: number,
+        config?: Trial.Config,
+      ) => {
+        const req = HttpClientRequest.post(Trial.path).pipe(
+          HttpClientRequest.setHeaders({
+            "x-sandbox-action": action,
+            "x-sandbox-revision": String(revision),
+            ...(config ? { "x-workspace-config": "1" } : {}),
+            ...(environment
+              ? {
+                  "x-workspace-environment": environment,
+                  cookie: request.headers["cookie"] ?? "",
+                  origin: Option.isSome(address) ? address.value.origin : "",
+                }
+              : { authorization: "Bearer " + anonymous?.reader }),
+          }),
+        );
+        return api.execute(
+          config ? HttpClientRequest.bodyJsonUnsafe(req, config) : req,
+        );
+      };
+      const status = yield* call("status", 0);
+      if (status.status !== 200)
+        return HttpServerResponse.empty({ status: status.status, headers });
+      if (params.has("exists"))
+        return HttpServerResponse.empty({ status: 204, headers });
+      const state = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({
+          ...Trial.State.fields,
+          url: Schema.optionalKey(Schema.String),
+        }),
+      )(yield* status.json);
+      const url = anonymous?.inbox.url ?? state.url ?? "";
+      const digest = yield* Schema.decodeUnknownEffect(Guest.Address)(
+        url.split("/").at(-1),
+      );
+      let problem = "";
+      let config = state.config;
+      if (running) {
+        if (request.method !== "POST")
+          return HttpServerResponse.empty({ status: 405, headers });
+        const input = yield* HttpServerRequest.schemaBodyUrlParams(
+          submitted,
+        ).pipe(Effect.option);
+        if (Option.isNone(input))
+          problem =
+            "Use valid JSON up to 8,192 characters and a valid event name.";
+        else {
+          const {
+            address: displayed,
+            revision,
+            action,
+            ...draft
+          } = input.value;
+          if (displayed !== digest)
+            return HttpServerResponse.empty({ status: 409, headers });
+          const done = yield* call(action, revision, draft);
+          if (done.status === 200) {
+            if (!environment && action === "configure" && params.has("save"))
+              return HttpServerResponse.redirect(
+                signUpOpen ? "/app/sign-up" : "/app",
+                { status: 303, headers },
+              );
+            const next = action === "configure" ? view : "activity";
+            return HttpServerResponse.redirect(
+              sandboxPath +
+                "?view=" +
+                next +
+                (environment ? "&environment=" + environment : ""),
+              { status: 303, headers },
+            );
+          }
+          problem =
+            done.status === 429
+              ? "Test limit reached. You can still inspect events."
+              : done.status === 409
+                ? "This workspace changed. Refresh before trying again."
+                : "Could not confirm the change. Refresh activity before retrying.";
+        }
+      }
+      if (importing) {
+        const draft = yield* HttpServerRequest.schemaBodyUrlParams(
+          Schema.Struct({
+            provider: Trial.Provider,
+            event: Trial.Topic,
+            body: Trial.Config.fields.body,
+          }),
+        ).pipe(Effect.option);
+        if (Option.isSome(draft)) config = { ...config, ...draft.value };
+        else
+          problem =
+            "Couldn’t import the payload. Choose JSON up to 8,192 characters.";
+      } else if (params.has("provider") || (!state.revision && !environment)) {
+        const provider = Option.getOrElse(
+          Schema.decodeUnknownOption(Trial.Provider)(params.get("provider")),
+          () => "stripe" as const,
+        );
+        const available = Fixtures.forProvider(provider);
+        const fixture =
+          available.find((f) => f.event === params.get("event")) ??
+          available[0];
+        if (fixture) {
+          const built = fixture.build(
+            Fresh.make(
+              yield* DateTime.now,
+              crypto.getRandomValues(new Uint8Array(1024)),
+            ),
+          );
+          config = {
+            ...config,
+            provider,
+            event: fixture.event,
+            body: JSON.stringify(
+              yield* Schema.decodeUnknownEffect(
+                Schema.fromJsonString(Schema.Json),
+              )(built.body),
+              null,
+              2,
+            ),
+          };
+        }
+      }
+      if (anonymous && params.has("capture")) {
+        const position = Schema.decodeUnknownOption(Schema.NumberFromString)(
+          params.get("capture"),
+        );
+        const body = Option.isSome(position)
+          ? anonymous.inbox.requests[
+              anonymous.inbox.requests.length - position.value
+            ]?.body
+          : undefined;
+        if (body && Schema.is(Trial.Config.fields.body)(body))
+          config = { ...config, body };
+        else problem = "This capture is unavailable or too large to edit.";
+      }
+      const html = yield* HtmlServer.renderToHtml(
+        WorkspacePage,
+        {
+          state: { ...state, config },
+          url,
+          address: digest,
+          environment,
+          view,
+          requests: anonymous?.inbox.requests ?? [],
+          signUpOpen,
+          problem,
+          now: DateTime.toEpochMillis(yield* DateTime.now),
+        },
+        { budget: 0, static: true },
+      ).pipe(
+        Effect.flatMap(
+          finished(
+            "workspace",
+            '<script defer src="/assets/inbox.js"></script>',
+          ),
+        ),
+      );
+      return HttpServerResponse.text(html, {
+        headers: { ...headers, "referrer-policy": "same-origin" },
+        contentType: "text/html; charset=utf-8",
+      });
+    });
+    if (sandbox && params.has("environment"))
+      return Option.isSome(target)
+        ? yield* workspace()
+        : HttpServerResponse.empty({ status: 404, headers });
     const claim =
       Option.isSome(address) && address.value.pathname === Guest.offer;
     if (running && (request.method !== "POST" || Option.isNone(key)))
@@ -117,6 +336,9 @@ export const respond = Effect.fn("Inbox.respond")(
               reader: key.value,
               address: request.headers["x-inbox-address"],
               environmentId: request.headers["x-environment-id"],
+              ...(request.headers["x-keep-revision"]
+                ? { revision: Number(request.headers["x-keep-revision"]) }
+                : {}),
             }),
           ),
         );
@@ -140,80 +362,20 @@ export const respond = Effect.fn("Inbox.respond")(
         ),
       );
       if (response.status === 200) {
-        if (!claim && !running && request.method === "POST") return redirect();
+        if (!claim && !running && !importing && request.method === "POST")
+          return redirect();
         const inbox = yield* Schema.decodeUnknownEffect(Guest.Inbox)(
           yield* response.json,
         );
-        if (sandbox) {
-          const digest = Schema.decodeUnknownOption(Guest.Address)(
-            inbox.url.split("/").at(-1),
-          );
-          if (Option.isNone(digest)) return yield* unavailable();
-          const call = (action: Trial.Action, revision: number) =>
-            api.execute(
-              HttpClientRequest.post(Trial.path).pipe(
-                HttpClientRequest.bearerToken(key.value),
-                HttpClientRequest.setHeaders({
-                  "x-sandbox-action": action,
-                  "x-sandbox-revision": String(revision),
-                }),
-              ),
-            );
-          let problem = "";
-          if (running) {
-            const input = yield* HttpServerRequest.schemaBodyUrlParams(
-              submitted,
-            ).pipe(Effect.option);
-            if (Option.isNone(input) || input.value.address !== digest.value)
-              return HttpServerResponse.empty({ status: 409, headers });
-            const done = yield* call(input.value.action, input.value.revision);
-            if (done.status === 200) return redirect();
-            if (done.status === 404) return redirect();
-            problem =
-              done.status === 429
-                ? "Sandbox limit reached. Keep your URL to continue in a workspace."
-                : done.status === 409
-                  ? "The sandbox changed in another tab. Check the latest activity."
-                  : "Couldn’t confirm the action. Check activity before retrying.";
-          }
-          const result = yield* call("status", 0);
-          if (result.status !== 200) return yield* unavailable();
-          const state = yield* Schema.decodeUnknownEffect(Trial.State)(
-            yield* result.json,
-          );
-          const html = yield* HtmlServer.renderToHtml(
-            SandboxPage,
-            {
-              state,
-              sending,
-              address: digest.value,
-              signUpOpen,
-              problem,
-            },
-            { budget: 0, static: true },
-          ).pipe(
-            Effect.flatMap(
-              finished(
-                "sandbox",
-                '<script defer src="/assets/inbox.js"></script>',
-              ),
-            ),
-          );
-          // Native same-origin form POSTs need an Origin. no-referrer
-          // makes browsers send "null", which the origin check refuses.
-          return HttpServerResponse.text(html, {
-            headers: { ...headers, "referrer-policy": "same-origin" },
-            contentType: "text/html; charset=utf-8",
-          });
-        }
+        if (sandbox) return yield* workspace({ reader: key.value, inbox });
         if (claim) {
           const digest = Schema.decodeUnknownOption(Guest.Address)(
             inbox.url.split("/").at(-1),
           );
           if (Option.isNone(digest)) return yield* unavailable();
-          // Only the fixed example topic crosses into setup. Claim must
-          // remain available even if the optional exercise cannot be read.
-          const sendDraft = yield* api
+          // Only the revision and subscriber flag reach the account prompt.
+          // Keeping just the URL still works when the test object is unavailable.
+          const trial = yield* api
             .execute(
               HttpClientRequest.post(Trial.path).pipe(
                 HttpClientRequest.bearerToken(key.value),
@@ -226,16 +388,20 @@ export const respond = Effect.fn("Inbox.respond")(
             .pipe(
               Effect.flatMap((r) => r.json),
               Effect.flatMap(Schema.decodeUnknownEffect(Trial.State)),
-              Effect.map((state) =>
-                state.attempts.some((a) => a.app === "Subscriber"),
-              ),
-              Effect.orElseSucceed(() => false),
+              Effect.orElseSucceed(() => null),
             );
           return yield* HttpServerResponse.json(
             {
               url: inbox.url,
               address: digest.value,
-              ...(sendDraft ? { sendDraft } : {}),
+              ...(trial?.revision
+                ? {
+                    revision: trial.revision,
+                    sendDraft: trial.attempts.some(
+                      (a) => a.app === "Subscriber",
+                    ),
+                  }
+                : {}),
             },
             { headers },
           );
@@ -276,11 +442,15 @@ export const respond = Effect.fn("Inbox.respond")(
         429,
       );
     if (response.status !== 201) return yield* unavailable();
-    const { reader } = yield* Schema.decodeUnknownEffect(Guest.Created)(
+    const created = yield* Schema.decodeUnknownEffect(Guest.Created)(
       yield* response.json,
     );
-    return redirect().pipe(
-      HttpServerResponse.setCookieUnsafe(cookie, reader, {
+    return (
+      importing
+        ? yield* workspace({ reader: created.reader, inbox: created })
+        : redirect()
+    ).pipe(
+      HttpServerResponse.setCookieUnsafe(cookie, created.reader, {
         httpOnly: true,
         secure: Option.isSome(address) && address.value.protocol === "https:",
         sameSite: "lax",

@@ -27,7 +27,7 @@ export const Quickstart = <M>(h: Html.H<M>, links: Links, compact = false) => [
         Lede(h).children(gettingStarted.description),
       ),
   h.form
-    .attrs({ action: "/inbox/sandbox", method: "post" })
+    .attrs({ action: "/inbox/workspace", method: "post" })
     .class(
       cn(
         "mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 p-4",
@@ -42,12 +42,14 @@ export const Quickstart = <M>(h: Html.H<M>, links: Links, compact = false) => [
             .children("Try Durablehooks without an account"),
           h.p
             .class(cn("text-sm text-muted-foreground"))
-            .children("Send a signed event and recover a failed delivery."),
+            .children(
+              "Inspect requests, test delivery and replay events in a temporary workspace.",
+            ),
         ),
       h.button
         .attr("type", "submit")
         .class(buttonVariants())
-        .children("Open sandbox", ShortArrow(h)),
+        .children("Try Durablehooks", ShortArrow(h)),
     ),
   h.div.class(cn("grid gap-4 max-sm:gap-3 sm:grid-cols-2")).children(
     gettingStarted.paths.map((path) => {

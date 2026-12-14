@@ -65,6 +65,15 @@ const create = Effect.fn("GuestInbox.create")(function* (url: string) {
   }));
   return inbox;
 });
+export const workspaceReader = Effect.fn("GuestInbox.workspaceReader")(
+  function* (url: string) {
+    if (Option.isNone(yield* read(url))) yield* create(url);
+    const reader = (yield* Credentials.load).inboxes?.[url];
+    if (!reader)
+      return yield* problem("Could not open the temporary workspace.");
+    return reader;
+  },
+);
 const Summary = Schema.Struct({
   url: Schema.String,
   expires: Schema.Number,
