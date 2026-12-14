@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.durablehooks/durablehooks",
+  "title": "Durablehooks",
+  "description": "Investigate webhook failures and replay deliveries with scoped OAuth and human approval.",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/durablehooks/durablehooks",
+    "source": "github"
+  },
+  "websiteUrl": "https://durablehooks.com/docs/cli/providers#hosted-mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://durablehooks.com/mcp"
+    }
+  ]
+}

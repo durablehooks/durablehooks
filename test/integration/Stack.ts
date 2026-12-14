@@ -279,6 +279,16 @@ export const make = (fileOptions: Options = {}) => {
       typeof testOptions === "number" ? testOptions : testOptions?.timeout;
     bunTest(title, () => current.run(effect, timeout), testOptions);
   };
+  // A file that never signs its operator out can share one real session.
+  // The deployment hook above finishes first. Bound sign-in separately so
+  // the first test (including a test selected by name) need not pay for it.
+  const operatorSession = (authenticate: Core.TestEffect<string>) => {
+    let cookie: string;
+    beforeFile(async () => {
+      cookie = await current.run(authenticate);
+    }, Budget.budgetMillis);
+    return Effect.sync(() => cookie);
+  };
   const redeploy = (more: Extra) =>
     // A deploy is left out of the test's budget (`Budget.ts`).
     Budget.outsideBudget(
@@ -287,7 +297,7 @@ export const make = (fileOptions: Options = {}) => {
         (deployed) => deployed.again({ ...current.extra, ...more }),
       ),
     );
-  return { test, stack, redeploy };
+  return { test, stack, redeploy, operatorSession };
 };
 
 /** Every test takes this long at most. */

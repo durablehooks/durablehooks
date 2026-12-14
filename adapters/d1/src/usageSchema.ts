@@ -169,7 +169,7 @@ export const billingMail = sqliteTable("billing_mail", {
 });
 
 /** A queue receipt is also the count. Redelivery cannot increment twice.
- * Only the transport ID, UTC hour and one of two fixed labels are retained. */
+ * Only the transport ID, UTC hour and a fixed label are retained. */
 export const productCounts = sqliteTable(
   "product_counts",
   {

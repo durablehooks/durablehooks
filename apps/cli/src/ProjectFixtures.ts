@@ -35,6 +35,15 @@ const examplesOf = (source: string, preset: string | null | undefined) =>
   preset === "standard-webhooks" && Fixtures.providers.includes(source)
     ? source
     : (preset ?? source);
+/** The automated duplicate check needs fresh identities on each run.
+ * A saved project fixture could silently reuse a previous event ID. */
+export const hasBuiltin = (active: Active, event: string) =>
+  Option.isSome(
+    Fixtures.find(
+      examplesOf(active.session.source, active.session.preset),
+      event,
+    ),
+  );
 const providerFor = (source: string) =>
   Effect.map(current, (project) => {
     const target = project?.targets.find((t) => t.source === source);

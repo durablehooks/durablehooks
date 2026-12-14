@@ -1,0 +1,4 @@
+# In trusted checkouts, use the same hosted endpoint as our customers.
+[mcp_servers.durablehooks]
+url = "https://durablehooks.com/mcp"
+scopes = ["webhooks:read"]

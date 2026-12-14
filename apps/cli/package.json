@@ -11,6 +11,9 @@
     "webhook-replay",
     "webhook-signatures",
     "local-development",
+    "mcp",
+    "agent-skills",
+    "stripe",
     "stripe-webhooks",
     "github-webhooks"
   ],

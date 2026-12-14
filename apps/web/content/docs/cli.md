@@ -77,7 +77,7 @@ so these IDs can't be used with `dh inspect`. A failed check exits with 1.
 
 ### MCP server
 
-[Set up the MCP server](/docs/cli/providers#mcp-server)
+[Connect hosted MCP with OAuth](/docs/cli/providers#hosted-mcp) · [Set up the MCP server](/docs/cli/providers#mcp-server)
 
 ## Capturing webhooks
 

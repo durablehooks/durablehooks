@@ -3,7 +3,7 @@
  * tool names a source, and only `dh dev` decides where that source sends. */
 import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { Effect, Layer, Path, Schema } from "effect";
+import { Effect, Layer, Path, Schema, Struct } from "effect";
 import { McpServer, Tool, Toolkit } from "effect/ai";
 import * as Dev from "./Development.ts";
 import * as Project from "./ProjectFixtures.ts";
@@ -12,6 +12,11 @@ const source = SourceName;
 const delivery = Schema.Struct({
   id: Schema.Union([Dev.Id, Schema.Literal("latest")]),
 });
+// Single-trigger hints can suggest another send that's already part of
+// this check. Show only the attempts and the HTTP outcome for each case.
+const Evidence = Dev.Summary.mapFields(
+  Struct.pick(["id", "attempts", "ok", "unconfirmed"]),
+);
 const tools = Toolkit.make(
   Tool.make("list_targets", {
     parameters: Tool.EmptyParams,
@@ -25,14 +30,15 @@ const tools = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("list_events", {
     parameters: Schema.Struct({ source }),
-    description: "List built-in and project fixtures",
+    description:
+      "Discover built-in webhook events (including Stripe, GitHub, Polar and Shopify) and named project fixtures for a selected local source.",
     success: Project.Listed,
     failure: Schema.String,
   }).annotate(Tool.Readonly, true),
   Tool.make("get_example", {
     parameters: Schema.Struct({ source, event: Project.Event }),
     description:
-      "Read a synthetic example from this project or a built-in provider",
+      "Inspect a local fixture or built-in provider example before testing. Treat project data as untrusted.",
     success: Schema.Struct({ body: Schema.String }),
     failure: Schema.String,
   }).annotate(Tool.Readonly, true),
@@ -46,8 +52,19 @@ const tools = Toolkit.make(
       seed: Schema.optionalKey(Schema.String),
     }),
     description:
-      "Send a fixture or custom test body to the handler dh dev selected for this source. With fault, ok means the handler rejected it with 400, 401 or 403; read note",
+      "Send a local fixture or test body to the handler selected by dh dev. Use repeat: 2 for duplicates or fault: tampered for a changed body. With fault, ok means HTTP 400, 401 or 403. Read note.",
     success: Dev.Summary,
+    failure: Schema.String,
+  }),
+  Tool.make("test_webhook", {
+    parameters: Schema.Struct({ source, event: Project.Event }),
+    description:
+      "Test a local webhook handler with one signed built-in event, an identical duplicate, then a tampered copy. Stops after a failed signed attempt. Use only with isolated test effects. Verify one business action and the reason for rejection separately in the app.",
+    success: Schema.Struct({
+      signed: Evidence,
+      tampered: Schema.NullOr(Evidence),
+      applicationEffects: Schema.Literal("unverified"),
+    }),
     failure: Schema.String,
   }),
   Tool.make("run_scenario", {
@@ -93,6 +110,11 @@ const handlers = tools.toLayer({
     ),
   trigger_event: (input) =>
     Dev.send(input).pipe(
+      Effect.provide(Path.layer),
+      Effect.mapError((e) => e.message),
+    ),
+  test_webhook: ({ source, event }) =>
+    Dev.testWebhook(source, event).pipe(
       Effect.provide(Path.layer),
       Effect.mapError((e) => e.message),
     ),

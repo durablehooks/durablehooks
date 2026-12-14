@@ -9,7 +9,7 @@ import {
   Setup,
 } from "@durablehooks/api/Providers";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import * as TimelineSummary from "../TimelineSummary.ts";
+import * as TimelineSummary from "@durablehooks/api/TimelineSummary";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as Fixtures from "@durablehooks/fixtures/Fixtures";
@@ -29,7 +29,7 @@ import {
 } from "effect";
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai";
 import * as NextCommand from "../NextCommand.ts";
-import * as DeliveryResult from "../DeliveryResult.ts";
+import * as DeliveryResult from "@durablehooks/api/DeliverySummary";
 import * as DevelopmentTools from "../DevelopmentTools.ts";
 import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";

@@ -1,6 +1,9 @@
 /** A local clipboard enhancement only. With no script, a link to the
  * same prompt in the guide remains usable. If permission is denied,
  * select the full text in place so the visitor can still copy it. */
+import { toolClipboard } from "./ToolClipboard.ts";
+
+toolClipboard();
 declare const DURABLEHOOKS_AGENT_PROMPTS: Readonly<
   Record<"receive" | "send", string>
 >;

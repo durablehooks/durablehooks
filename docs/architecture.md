@@ -796,8 +796,8 @@ with **Search older**, which goes on from `next`, in place of the pager's
 Older, and an empty one says "No match in the newest 2,000 requests". The
 panel's body does not highlight what a search matched.
 
-The hosted admin Worker consumes fixed page and connection labels from
-`ProductCountsEu`. Web and API send them in the background. The admin
+The hosted admin Worker consumes fixed page, connection and internal MCP
+labels from `ProductCountsEu`. Web and API send them in the background. The admin
 cron combines these counts with Growth, billing and Usage in
 `ProductExports.ts` and sends [hourly totals](growth/README.md#posthog)
 directly to PostHog. No new database binding reaches a public Worker.
@@ -1473,8 +1473,9 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   is checked against the registry for the API and `dh apply`
   (`SourcesVerify.ts`); the object joins them at run time.
 - `packages/fixtures` imports only `effect` (`bunfig.toml` holds it to
-  that), so a browser and Bun run it alike. The server does not declare
-  it: a client builds a test event, and the server signs what it is sent.
+  that), so a browser and Bun run it alike. The CLI, browser and hosted MCP
+  tools build samples from this same registry. The environment signs what
+  it is sent. Only the hosted MCP tools build fixtures in the API Worker.
 - Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
   none of the dashboard, the control plane and the site, and those three do
   not import each other: a page of the site is rendered without the

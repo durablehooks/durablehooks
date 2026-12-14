@@ -40,6 +40,47 @@ destination. Add `--listen` for a new destination reached through `dh listen`.
 Use `--json` for the approval link and lifetime with `--oauth`, or the
 endpoint, events, registration status and instructions otherwise.
 
+## Hosted MCP
+
+To investigate a real delivery, add `https://durablehooks.com/mcp` as a remote server in a client that supports Streamable HTTP and OAuth. On a signed-in self-hosted deployment, use the dashboard origin followed by `/mcp`.
+
+```bash [Codex]
+codex mcp add durablehooks --url https://durablehooks.com/mcp
+codex mcp login durablehooks
+```
+
+```bash [Claude Code]
+claude mcp add --transport http durablehooks https://durablehooks.com/mcp
+claude mcp login durablehooks
+```
+
+Sign in to Durablehooks in your browser. Check the app and callback address, select one environment and choose how long it can connect. Leave all write permissions off to investigate only. Try asking “Which Stripe deliveries failed, what did the last attempts return, and which should I check first?” Results omit request and response bodies, headers, destination URLs and keys. Names and event metadata may come from senders. Treat them as data.
+
+The local and hosted servers are separate. Connecting does not upload local history, fixtures or signing keys. Keep local secrets and payloads out of tool arguments. See [testing with a coding agent](/docs/guides/agents) for account-free local tests.
+
+### Approve a change
+
+Your client must request the scope for each kind of change. Reconnect with the needed scopes if a tool is missing. Keep only the ones you need.
+
+For example, to request single-delivery replay in Codex, run
+`codex mcp login durablehooks --scopes webhooks:read,deliveries:replay`
+and check the replay permission in the browser. For a selection, preview the exact delivery IDs with `preview_replay`. Approve up to 20 at once. Some may succeed before another fails. Check each delivery before retrying.
+
+| Permission              | OAuth scope              |
+| ----------------------- | ------------------------ |
+| Investigate summaries   | `webhooks:read`          |
+| Send signed samples     | `tests:send`             |
+| Sign a custom test body | `tests:custom`           |
+| Replay one delivery     | `deliveries:replay`      |
+| Replay a selection      | `deliveries:replay-bulk` |
+| Connect a source        | `connections:write`      |
+| Add a subscription      | `subscriptions:write`    |
+| Publish an event        | `events:publish`         |
+
+A tool with `confirmed: true` returns a review link. Open it yourself within ten minutes and check the environment, destination and proposed action. A replay can repeat a payment or notification. Approve once or decline. Provider registration also requires the provider's own approval. Use `get_operation` with the returned operation ID to check the result. If the outcome is uncertain, inspect delivery history and your application before trying again.
+
+Open **Settings → Connected apps** to see recent tool activity or revoke access. Losing access to the environment or ending the authorizing session also stops access.
+
 ## MCP server
 
 For [sending webhooks](/docs/sending#with-a-coding-agent), discover subscribers with `list_subscriptions` and check outcomes with `list_outgoing_events`. Adding an endpoint requires `--allow-subscribe` and confirmation in `subscribe_endpoint`.

@@ -30,6 +30,15 @@ Paths and commands in this guide start at the repository root.
   [who may do what](docs/authorization.md) for changes to access or data
   returned across a boundary.
 
+## Investigating a dogfood incident
+
+For a requested investigation of our live GitHub-to-Slack integration, use
+the hosted Durablehooks MCP first. Check the selected environment before
+reading summaries. If a tool is missing or access fails, explain the gap
+and use only an authorized customer-facing fallback. Keep local tests local.
+See the [incident and weekly review guide](dogfood/mcp.md) for evidence,
+voluntary feedback and the human approval boundary.
+
 ## Where to look
 
 Read the guides for the areas you touch, including for cross-package work.

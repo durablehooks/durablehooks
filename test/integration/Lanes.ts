@@ -91,6 +91,8 @@ export const owned: ReadonlyArray<string> = [
   "DURABLEHOOKS_POSTHOG_KEY",
   "DURABLEHOOKS_POSTHOG_HOST",
   "DURABLEHOOKS_POSTHOG_SERVER_KEY",
+  "DURABLEHOOKS_MCP_DOGFOOD_ENVIRONMENTS",
+  "DURABLEHOOKS_MCP_PROBE_ENVIRONMENTS",
   "DURABLEHOOKS_MAIL_FROM",
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
   "DURABLEHOOKS_SIGNUP_OPEN",
@@ -163,6 +165,7 @@ export const lanes = {
   hosted: {
     files: [
       "hosted.test.ts",
+      "mcp.test.ts",
       "admin.test.ts",
       "admin-tenants.test.ts",
       "admin-environments.test.ts",
@@ -185,6 +188,8 @@ export const lanes = {
         // `admin-tenants.test.ts`'s operator, shown as configured
         "operator@admin-tenants.example.test",
         // `hosted.test.ts`, written in any case
+        person("mcp", "owner"),
+        person("mcp", "reader"),
         "Owner@Example.com",
         "Newcomer@Example.com",
         "Teammate@Example.com",

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Test webhooks with Durablehooks"
+  short_description: "Check local webhook signatures and duplicate handling"
+  default_prompt: "Use $test-webhooks to test my Stripe webhook handler and verify that duplicate deliveries cause exactly one business action."

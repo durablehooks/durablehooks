@@ -105,6 +105,9 @@ describe("SettingsPage", () => {
         );
 
         s.expect(Locator.text("production")).toExist();
+        s.expect(
+          HtmlLocator.role("link", { name: "Connected apps" }),
+        ).toHaveAttribute("href", "/mcp/apps");
         s.expect(Locator.text(`${ingest}/<source>`)).toExist();
         s.expect(Locator.text("Acme")).toBeAbsent();
       }),
@@ -121,6 +124,9 @@ describe("SettingsPage", () => {
       });
 
       s.expect(Locator.text("Local environment")).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Connected apps" }),
+      ).toBeAbsent();
       s.expect(HtmlLocator.role("link", { name: "API keys" })).toBeAbsent();
       s.expect(Locator.text(`${ingest}/<source>`)).toExist();
       // Get started, once the sidebar has let it go, is found here.

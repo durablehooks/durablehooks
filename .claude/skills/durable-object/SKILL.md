@@ -2,6 +2,8 @@
 name: durable-object
 description: >-
   Use for changes or reviews of Durablehooks environment storage, claims, queues, alarm timing, relay sockets and recovery.
+metadata:
+  internal: "true"
 ---
 
 # Environment object

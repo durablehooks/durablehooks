@@ -46,11 +46,30 @@ export const exceptions: ReadonlyArray<Exception> = [
 
 let started = 0;
 let outside = 0;
+const checkpoints: Array<string> = [];
+
+// Cumulative times can overlap when tenants are created concurrently.
+// Only fixed labels and elapsed times belong in a failure message.
+export const mark = (
+  phase:
+    | "signed up"
+    | "workspace"
+    | "environment"
+    | "dispatched"
+    | "posted"
+    | "ledger"
+    | "resumed",
+): void => {
+  checkpoints.push(
+    `${phase} at ${Math.round(performance.now() - started - outside)} ms`,
+  );
+};
 
 /** A test begins. */
 export const start = (): void => {
   started = performance.now();
   outside = 0;
+  checkpoints.length = 0;
 };
 
 /** Runs `effect` with its time left out of the test's (a deploy). */
@@ -89,7 +108,10 @@ export const finish = (path: string, name: string): string | undefined => {
   if (exceptions.some((each) => each.file === file && each.name === name)) {
     return undefined;
   }
-  return `"${name}" took ${spent} ms, past the ${budgetMillis} ms an integration test may take (deploys left out). Wait for the event that proves it, not for a time; a test nothing can make faster goes in the exceptions of test/integration/Budget.ts, with why.`;
+  const detail = checkpoints.length
+    ? ` Checkpoints: ${checkpoints.join(", ")}.`
+    : "";
+  return `"${name}" took ${spent} ms, past the ${budgetMillis} ms an integration test may take (deploys left out).${detail} Wait for the event that proves it, not for a time; a test nothing can make faster goes in the exceptions of test/integration/Budget.ts, with why.`;
 };
 
 /** The files that ran a test, from the repository's root. */

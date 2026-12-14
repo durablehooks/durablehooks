@@ -3,18 +3,9 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { Result, describe } from "@durablehooks/api/DeliverySummary";
 import { Effect, Schema } from "effect";
 import { type ApiClient, show } from "./Dh.ts";
-export const Result = Schema.Struct({
-  deliveryId: DeliveryId,
-  requestId: RequestId,
-  destination: Schema.String,
-  status: Schema.String,
-  attempts: Schema.Number,
-  responseStatus: Schema.NullOr(Schema.Number),
-  durationMs: Schema.NullOr(Schema.Number),
-  outcome: Schema.NullOr(Schema.String),
-});
 // The API identifies a delivery, not the operation that advanced it. A
 // cancellation and another replay can both occur between two reads.
 const Observation = Schema.Struct({
@@ -26,16 +17,6 @@ const observation = {
   scope: "delivery",
   claimAttribution: "unavailable",
 } as const;
-export const describe = (d: Delivery) => ({
-  deliveryId: d.id,
-  requestId: d.requestId,
-  destination: d.destination,
-  status: d.status,
-  attempts: d.attemptCount,
-  responseStatus: d.responseStatus,
-  durationMs: d.lastDurationMillis,
-  outcome: d.lastOutcome,
-});
 // A cancellation can settle a replay before dispatch. Only report a
 // response if a new attempt has happened since the replay was requested.
 export const afterAttempt = (delivery: Delivery, after: number) => {

@@ -40,7 +40,8 @@ npm install -g durablehooks
 
 ## With a coding agent
 
-Copy this prompt to an agent working in your app. It will use your
+[Install the test-webhooks skill](/docs/guides/agents) for Codex, Claude Code
+or another compatible agent, or copy this prompt to an agent working in your app. It will use your
 project’s provider and event, or ask you which ones to test.
 
 ```text [Agent prompt]

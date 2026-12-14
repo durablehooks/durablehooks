@@ -150,6 +150,11 @@ import { Auth, basePath } from "./Auth.ts";
 import { clientAddress } from "./ClientAddress.ts";
 import * as Edition from "./Edition.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
+import * as McpOAuth from "./McpOAuth.ts";
+import * as McpFeedback from "./McpFeedback.ts";
+import * as McpServer from "./McpServer.ts";
+import * as McpTools from "./McpTools.ts";
+import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
 import * as RelayUpgrade from "./RelayUpgrade.ts";
@@ -239,6 +244,10 @@ export default ApiWorker.make(
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     const count = yield* ProductCounts.bind;
+    const mcpMetrics = yield* McpFeedback.settings(
+      Boolean(yield* ProductCounts.project),
+      count,
+    );
     const connected = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if (
@@ -944,6 +953,117 @@ export default ApiWorker.make(
     );
 
     const actionConfig = yield* Actions.configured;
+    // A connection's names and URL are read once the caller may reach
+    // the environment (`Connections.read`), and its URL held to the
+    // same rule as at apply, unless a machine sends to it.
+    const addressed = <
+      A extends {
+        readonly destination: DestinationName;
+        readonly url?: string;
+        readonly via?: "listen";
+      },
+    >(
+      read: A,
+    ) =>
+      destinations === "public" &&
+      read.via !== "listen" &&
+      read.url !== undefined
+        ? Option.match(DestinationAddress.refusal(read.url), {
+            onSome: (found) =>
+              Effect.fail(
+                new InvalidDestination({
+                  destination: read.destination,
+                  field: "url",
+                  kind: found.kind,
+                  message: found.message,
+                }),
+              ),
+            onNone: () => Effect.succeed(read),
+          })
+        : Effect.succeed(read);
+    const connection = (payload: ConnectBody) =>
+      Effect.flatMap(Effect.fromResult(Connections.read(payload)), addressed);
+    // Provider setup reads only where it goes: its preset is the
+    // provider's (`ProviderHooks.setup`), never a `verify` sent along.
+    const target = (payload: ConnectTarget) =>
+      Effect.flatMap(
+        Effect.fromResult(Connections.readTarget(payload)),
+        addressed,
+      );
+    const authorizeProvider = Effect.fn("Api.authorizeProvider")(function* (
+      object: EnvironmentClient.Client,
+      environmentId: EnvironmentId,
+      who: typeof CurrentPrincipal.Service,
+      payload: Providers.Intent,
+    ) {
+      const read = yield* target(payload);
+      const issue = Providers.problem(payload, true);
+      if (issue) return yield* new Providers.SetupError({ message: issue });
+      const client = clientFor(Providers.appOf(payload));
+      if (!client)
+        return yield* new Providers.SetupError({
+          message:
+            "OAuth is unavailable for this provider here. Use manual setup.",
+        });
+      const current = yield* object.getRouting();
+      const preview = yield* Effect.fromResult(
+        previewConnection(current.definition, {
+          ...read,
+          verify: payload.provider,
+          exclusive: true,
+        }),
+      );
+      // Keep the destination the user approved even when a
+      // named destination changes during the provider round trip.
+      const destination = preview.definition.destinations[read.destination];
+      if (!destination) return yield* Effect.die("Missing preview destination");
+      return yield* OAuth.approval(
+        client,
+        environmentId,
+        payload,
+        who,
+        destination,
+      );
+    });
+    const mcp =
+      signIn && webOrigin
+        ? Layer.mergeAll(
+            McpOAuth.layer(principals, webOrigin),
+            McpServer.layer(
+              principals,
+              webOrigin,
+              mcpMetrics,
+              (grant, slug) => {
+                const object = EnvironmentClient.make(
+                  objects,
+                  grant.environmentId,
+                );
+                return McpTools.make(
+                  object,
+                  grant.environmentId,
+                  grant.userId,
+                  destinations === "public",
+                  actionConfig?.environment === grant.environmentId
+                    ? actionConfig.action.source
+                    : undefined,
+                  (input) =>
+                    authorizeProvider(
+                      object,
+                      grant.environmentId,
+                      new SignedInUser({ userId: grant.userId }),
+                      input,
+                    ),
+                  grant.scopes,
+                  slug,
+                );
+              },
+            ),
+          ).pipe(
+            HttpRouter.provideRequest(
+              Layer.merge(Tenancy, Layer.succeed(ControlDatabase, db)),
+            ),
+          )
+        : Layer.empty;
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
@@ -966,46 +1086,6 @@ export default ApiWorker.make(
               onSome: Effect.fail,
               onNone: () => Effect.void,
             },
-          );
-        // A connection's names and URL are read once the caller may reach
-        // the environment (`Connections.read`), and its URL held to the
-        // same rule as at apply, unless a machine sends to it.
-        const addressed = <
-          A extends {
-            readonly destination: DestinationName;
-            readonly url?: string;
-            readonly via?: "listen";
-          },
-        >(
-          read: A,
-        ) =>
-          destinations === "public" &&
-          read.via !== "listen" &&
-          read.url !== undefined
-            ? Option.match(DestinationAddress.refusal(read.url), {
-                onSome: (found) =>
-                  Effect.fail(
-                    new InvalidDestination({
-                      destination: read.destination,
-                      field: "url",
-                      kind: found.kind,
-                      message: found.message,
-                    }),
-                  ),
-                onNone: () => Effect.succeed(read),
-              })
-            : Effect.succeed(read);
-        const connection = (payload: ConnectBody) =>
-          Effect.flatMap(
-            Effect.fromResult(Connections.read(payload)),
-            addressed,
-          );
-        // Provider setup reads only where it goes: its preset is the
-        // provider's (`ProviderHooks.setup`), never a `verify` sent along.
-        const target = (payload: ConnectTarget) =>
-          Effect.flatMap(
-            Effect.fromResult(Connections.readTarget(payload)),
-            addressed,
           );
         const create = (
           params: { environmentId: EnvironmentId },
@@ -1112,36 +1192,11 @@ export default ApiWorker.make(
             .handle("authorize", ({ params, payload }) =>
               onEnvironment(params, (object) =>
                 Effect.gen(function* () {
-                  const read = yield* target(payload);
-                  const issue = Providers.problem(payload, true);
-                  if (issue)
-                    return yield* new Providers.SetupError({ message: issue });
-                  const client = clientFor(Providers.appOf(payload));
-                  if (!client)
-                    return yield* new Providers.SetupError({
-                      message:
-                        "OAuth is unavailable for this provider here. Use manual setup.",
-                    });
-                  const current = yield* object.getRouting();
-                  const preview = yield* Effect.fromResult(
-                    previewConnection(current.definition, {
-                      ...read,
-                      verify: payload.provider,
-                      exclusive: true,
-                    }),
-                  );
-                  // Keep the destination the user approved even when a
-                  // named destination changes during the provider round trip.
-                  const destination =
-                    preview.definition.destinations[read.destination];
-                  if (!destination)
-                    return yield* Effect.die("Missing preview destination");
-                  return yield* OAuth.approval(
-                    client,
+                  return yield* authorizeProvider(
+                    object,
                     params.environmentId,
-                    payload,
                     yield* caller,
-                    destination,
+                    payload,
                   );
                 }),
               ),
@@ -1477,6 +1532,7 @@ export default ApiWorker.make(
           (id) => EnvironmentClient.make(objects, id),
         ),
         signInRoutes,
+        mcp,
         webhook,
         devicePage,
         // The dashboard's origin only: an operator's page has no business

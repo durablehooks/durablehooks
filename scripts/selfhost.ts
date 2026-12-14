@@ -19,7 +19,7 @@ const excluded = (path: string) =>
 export async function exportSources(root: string) {
   const tracked = await Bun.$`git ls-files -z`.text();
   const added =
-    await Bun.$`git ls-files --others --exclude-standard -z -- '*/src/*.ts' Stack.ts selfhost.run.ts SELFHOST.md`.text();
+    await Bun.$`git ls-files --others --exclude-standard -z -- '*/src/*.ts' Stack.ts selfhost.run.ts SELFHOST.md skills/test-webhooks/`.text();
   const sources = (tracked + added).split("\0").filter(Boolean);
   const removed = new Set([
     ...cloud
@@ -45,6 +45,10 @@ export async function exportSources(root: string) {
         "NOTICE",
         "SELFHOST.md",
         "skills/durablehooks/SKILL.md",
+        "skills/test-webhooks/SKILL.md",
+        "skills/test-webhooks/references/providers.md",
+        "skills/test-webhooks/agents/openai.yaml",
+        "skills/test-webhooks/scripts/github-pr.jsonl",
         "package.json",
         "bun.lock",
         "bunfig.toml",
