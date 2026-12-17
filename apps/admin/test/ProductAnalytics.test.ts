@@ -25,7 +25,7 @@ test("a batch uses the measured hour, no profile and no visitor metadata", async
     {
       url: "https://eu.i.posthog.com/batch/",
       headers: { "content-type": "application/json" },
-      redirect: "error",
+      redirect: "manual",
       body: {
         api_key: "phc_synthetic",
         batch: [

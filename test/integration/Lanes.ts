@@ -309,7 +309,7 @@ export const lanes = {
     },
   },
   "local-d1": {
-    files: ["local-d1.test.ts"],
+    files: ["local-d1.test.ts", "product-analytics.test.ts"],
     settings: {},
   },
 } satisfies Record<string, Lane>;

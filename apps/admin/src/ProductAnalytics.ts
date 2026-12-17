@@ -6,7 +6,16 @@ import * as Exports from "@durablehooks/d1/ProductExports";
 import type { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
 import * as QueueBatchWait from "@durablehooks/notices-queue/QueueBatchWait";
 import * as Counts from "@durablehooks/notices-queue/ProductCounts";
-import { Config, DateTime, Duration, Effect, Schema, Stream } from "effect";
+import {
+  Cause,
+  Config,
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Schema,
+  Stream,
+} from "effect";
 
 export const payload = (
   key: string,
@@ -37,21 +46,24 @@ export const send = Effect.fn("ProductAnalytics.send")(function* (
   ) => Promise<Response> = globalThis.fetch,
 ) {
   if (body.batch.length === 0) return;
-  const accepted = yield* Effect.tryPromise({
+  const response = yield* Effect.tryPromise({
     try: async (signal) => {
       const response = await request(host + "/batch/", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        redirect: "error",
+        redirect: "manual",
         signal,
         body: JSON.stringify(body),
       });
       await response.body?.cancel();
-      return response.ok;
+      return response;
     },
     catch: () => "PostHog unavailable" as const,
   }).pipe(Effect.timeout("10 seconds"));
-  if (!accepted) return yield* Effect.fail("PostHog refused batch" as const);
+  if (!response.ok)
+    return yield* Effect.fail(
+      `PostHog returned HTTP ${response.status}` as const,
+    );
 });
 
 export const install = Effect.fn("ProductAnalytics.install")(function* <E>(
@@ -110,13 +122,25 @@ export const install = Effect.fn("ProductAnalytics.install")(function* <E>(
         Effect.flatMap(audience, ({ operators, excluded }) =>
           Exports.totals(control, usage, from, operators, excluded),
         ),
-      );
+      ).pipe(Effect.mapError(() => "batch preparation failed" as const));
       if (!batch) return;
-      yield* send(host, payload(key, batch.hour, batch.events));
-      yield* Exports.sent(usage, batch.hour);
+      yield* send(host, payload(key, batch.hour, batch.events)).pipe(
+        Effect.mapError((error) =>
+          Cause.isTimeoutError(error) ? ("PostHog timed out" as const) : error,
+        ),
+      );
+      yield* Exports.sent(usage, batch.hour).pipe(
+        Effect.mapError(() => "checkpoint failed" as const),
+      );
     }).pipe(
-      Effect.catchCause(() =>
-        Effect.logError("Hourly product analytics pending"),
+      Effect.catchCause((cause) =>
+        Effect.logError(
+          "Hourly product analytics pending",
+          Option.getOrElse(
+            Cause.findErrorOption(cause),
+            () => "unexpected failure",
+          ),
+        ),
       ),
     ),
   );
