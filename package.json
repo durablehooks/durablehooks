@@ -95,7 +95,7 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/cloudflare-runtime": "catalog:",
     "@alchemy.run/test": "catalog:",
-    "@changesets/cli": "3.1.0",
+    "@changesets/cli": "3.2.0",
     "@distilled.cloud/github": "catalog:",
     "@distilled.cloud/polar": "catalog:",
     "@durablehooks/admin": "workspace:*",
@@ -128,7 +128,7 @@
     "alchemy": "catalog:",
     "durablehooks": "workspace:*",
     "effect": "catalog:",
-    "oxc-parser": "0.148.0"
+    "oxc-parser": "0.164.0"
   },
   "patchedDependencies": {
     "@alchemy.run/cloudflare-runtime@2.0.0-beta.87": "patches/@alchemy.run%2Fcloudflare-runtime@2.0.0-beta.87.patch",
