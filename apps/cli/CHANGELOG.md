@@ -1,5 +1,14 @@
 # durablehooks
 
+## 0.0.8
+
+### Patch Changes
+
+- 4c30c00: Load workspaces and environments together in `dh login` and `dh use` to reduce requests on accounts with multiple workspaces.
+- 89b6c63: Test webhook signatures and duplicate handling locally with the bundled `test-webhooks` skill. The new `test_webhook` tool in `dh mcp --dev` sends a signed pair and a tampered copy, leaving business effects for your app's tests to verify.
+- 59e0d47: Make the CLI easier to find on npm by describing local webhook testing, signature verification and replay.
+- 7f063d1: Run `dh inbox --pair` after `dh init receive` to open the same temporary inbox in the dashboard. The one-time code expires in five minutes and requires an interactive terminal.
+
 ## 0.0.7
 
 ### Patch Changes

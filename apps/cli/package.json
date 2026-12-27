@@ -1,6 +1,6 @@
 {
   "name": "durablehooks",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "private": true,
   "description": "Test signed webhooks on localhost, inspect deliveries and replay failures with the Durablehooks CLI.",
   "keywords": [
