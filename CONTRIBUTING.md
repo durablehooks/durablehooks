@@ -381,9 +381,9 @@ deletions and purge retries while either writer is incompatible.
 
 ### Opening sign-up
 
-`prod`'s sign-up is closed: only an operator, an address an operator let
-in from the control plane, and an address a workspace invited may make an
-account. It opens to anyone only with `DURABLEHOOKS_SIGNUP_OPEN=true`,
+`prod`'s sign-up is open to anyone. Closed, only an operator, an address
+an operator let in from the control plane, and an address a workspace
+invited may make an account. It is open only with `DURABLEHOOKS_SIGNUP_OPEN=true`,
 which the Deploy step of `deploy.yml` reads as
 `vars.DURABLEHOOKS_SIGNUP_OPEN` and passes as `false` when no variable of
 that name reaches it. It is read when the stack is built, so opening or
@@ -453,8 +453,9 @@ does not hold anyone back:
 - Anyone may sign up with any address, which mails that address a code.
   The account has no session until the code is entered, and nothing
   removes one whose address is never confirmed.
-- With billing off, as `prod` is, a workspace has no plan, and nothing
-  it receives or delivers is refused for one.
+- With billing on, as `prod` is, a new workspace is on Free and its
+  webhooks are refused past the plan's allowance. With billing off it has
+  no plan, and nothing it receives or delivers is refused for one.
 - Each sign-up is a Slack post from the notifier, the same path and app
   token as Worker errors, alerts and deploys. A burst of sign-ups can
   make Slack answer 429, and then every waiting post, error reports
@@ -711,6 +712,10 @@ and stay at `0.0.x` while we promise no compatibility.
 3. From the repository root, signed in to npm, run `bun stage`. Pick the
    version, check who staged it and press Enter twice. npm asks for
    two-factor authentication. Only after approval can anyone install it.
+   npm points `latest` at whatever was approved last, so `bun stage`
+   refuses a version older than the published one. Reject those. If
+   `latest` is ever behind, run
+   `npm dist-tag add durablehooks@<version> latest`.
 
 To stop staging, run `gh variable delete NPM_PUBLISH`. To reject a version,
 stop staging first, find its ID with `npm stage list durablehooks`, run

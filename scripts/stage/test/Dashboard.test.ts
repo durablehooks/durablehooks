@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Arbitrary, Effect, Option, Schema } from "effect";
 import * as Dashboard from "../Dashboard.ts";
 import type { StagedVersion } from "../StagedVersion.ts";
-import { packageName, stagedVersion } from "./TestEnvironment.ts";
+import { latestIs, packageName, stagedVersion } from "./TestEnvironment.ts";
 
 const { Command, Msg } = Dashboard;
 
@@ -13,7 +13,7 @@ const after = (
 ): Dashboard.Step => {
   let step = Dashboard.update(
     Dashboard.init(packageName)[0],
-    Msg.Loaded({ staged }),
+    Msg.Loaded({ staged, tags: latestIs("0.0.0") }),
   );
   for (const key of keys) {
     step = Dashboard.update(step[0], Msg.KeyPressed({ key }));
@@ -97,7 +97,10 @@ describe("Dashboard.update", () => {
 
   test("keeps the cursor on the list when it shrinks", () => {
     const [moved] = after(versions, ["down"]);
-    const [model] = Dashboard.update(moved, Msg.Loaded({ staged: [newer] }));
+    const [model] = Dashboard.update(
+      moved,
+      Msg.Loaded({ staged: [newer], tags: latestIs("0.0.0") }),
+    );
     expect(model.cursor).toBe(0);
   });
 
@@ -131,7 +134,7 @@ describe("Dashboard.update after approving", () => {
   test("still publishing while npm lists the version", () => {
     const [model] = Dashboard.update(
       approved()[0],
-      Msg.Loaded({ staged: versions }),
+      Msg.Loaded({ staged: versions, tags: latestIs("0.0.0") }),
     );
     expect(Dashboard.progressOf(model, newer)).toBe("publishing");
     expect(model.published).toEqual([]);
@@ -140,7 +143,7 @@ describe("Dashboard.update after approving", () => {
   test("published once npm no longer lists it", () => {
     const [model] = Dashboard.update(
       approved()[0],
-      Msg.Loaded({ staged: [older] }),
+      Msg.Loaded({ staged: [older], tags: latestIs("0.0.0") }),
     );
     expect(model.publishing).toEqual([]);
     expect(model.published).toEqual([newer]);
@@ -201,6 +204,7 @@ const holdsInvariants = (events: ReadonlyArray<typeof Event.Type>): boolean => {
                 ]),
               ).values(),
             ],
+            tags: latestIs("0.0.0"),
           });
     const before = model;
     let [next, command] = Dashboard.update(model, msg);

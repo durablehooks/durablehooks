@@ -2,7 +2,7 @@
  * The web Worker: one origin for everything a person opens in a browser.
  *
  * - The public site, `/` and `/pricing`. Its pages are components, rendered
- *   to HTML here, once, the first time one is asked for, with what the
+ *   to HTML here, once an isolate, the first time one is asked for, with what the
  *   deployment says of billing and sign-up; what each request then gets is
  *   decided in `Site.ts`. The quickstart includes a clipboard helper. Beside them,
  *   for crawlers, `robots.txt` and `sitemap.xml`, whose addresses are on
@@ -236,9 +236,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
       signUpOpen: yield* signUpOpen,
     };
     const ingest = yield* ingestOrigin;
-    const site = yield* Effect.cached(
-      Site.render(Links.defaults, origin, settings),
-    );
+    const site = yield* Site.kept(Links.defaults, origin, settings);
 
     return {
       fetch: Effect.gen(function* () {

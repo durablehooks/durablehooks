@@ -24,14 +24,12 @@
  *
  * It still runs in local simulators, and no Cloudflare account is touched.
  */
-import { Database } from "bun:sqlite";
 import {
   afterAll as afterAllBun,
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
 import { createHmac } from "node:crypto";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +56,7 @@ import { DateTime, Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Cookies, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import * as StageFiles from "../support/StageFiles.ts";
+import * as ControlDatabase from "../support/ControlDatabase.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
@@ -1984,31 +1982,7 @@ test(
 const inControlDatabase = (
   statement: string,
   ...values: Array<string | number>
-) => {
-  const names = StageFiles.remember(Test.defaultStage(), StageFiles.noNames());
-  let changed = 0;
-  for (const id of names.databases) {
-    const file = join(
-      StageFiles.alchemy,
-      "local",
-      "d1",
-      "cloudflare-runtime-D1DatabaseObject",
-      `${StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id)}.sqlite`,
-    );
-    if (!existsSync(file)) continue;
-    const db = new Database(file);
-    try {
-      changed += db.run(statement, values).changes;
-    } catch {
-      // The ledger, which has none of these tables.
-    } finally {
-      db.close();
-    }
-  }
-  if (changed === 0) {
-    throw new Error(`Nothing in the control database matched: ${statement}`);
-  }
-};
+) => ControlDatabase.change(Test.defaultStage(), statement, ...values);
 
 /** Signs the teammate in, creating the account the first time. */
 const teammateToken = Effect.gen(function* () {

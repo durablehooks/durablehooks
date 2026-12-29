@@ -21,6 +21,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { TestConsole } from "effect/testing";
 import { NpmError, NpmStage } from "../NpmStage.ts";
 import {
+  DistTags,
   newestFirst,
   PackageName,
   StagedVersion,
@@ -53,6 +54,10 @@ export const stagedVersion = (
 
 export interface FakeNpmOptions {
   readonly staged: ReadonlyArray<StagedVersion>;
+  /** The version `latest` points at. Approving one does not move it here. */
+  readonly latest?: string;
+  /** What `latest` points at from the second time it is read. */
+  readonly latestLater?: string;
   /** How many `npm stage list` calls still find the review running. */
   readonly reviewLists?: number;
   /** Makes `npm stage list` fail with this reason. */
@@ -66,6 +71,10 @@ export interface FakeNpmOptions {
   readonly publishLists?: number;
 }
 
+/** The dist-tags npm answers with when `latest` is this version. */
+export const latestIs = (version: string) =>
+  Schema.decodeUnknownSync(DistTags)({ latest: version });
+
 /**
  * A fake `npm stage` over a list of staged versions: approving one publishes
  * it, so it leaves the list, after `publishLists` more lists. Each call lands
@@ -75,6 +84,7 @@ export const fakeNpm = (options: FakeNpmOptions) => {
   const calls: Array<string> = [];
   let staged = options.staged;
   let reviewLists = options.reviewLists ?? 0;
+  let tagReads = 0;
   /** Approved versions, by id, and how many more lists still show them. */
   const publishing = new Map<StageId, number>();
 
@@ -120,6 +130,15 @@ export const fakeNpm = (options: FakeNpmOptions) => {
               ),
               newestFirst,
             ),
+          );
+        }),
+      // Read with every list, so not recorded in `calls`.
+      tags: () =>
+        Effect.sync(() => {
+          const first = options.latest ?? "0.0.0";
+          tagReads += 1;
+          return latestIs(
+            tagReads === 1 ? first : (options.latestLater ?? first),
           );
         }),
       approve: (id) =>

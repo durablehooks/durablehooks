@@ -94,6 +94,49 @@ describe("bun stage", () => {
     expect(run.calls).not.toContain("npm stage approve id-0.2.0");
   });
 
+  test("a version older than the published one cannot be published", async () => {
+    const run = await runStage(
+      { staged: [stagedVersion("0.0.7")], latest: "0.0.8" },
+      ["return", "return", "q"],
+    );
+
+    expect(run.calls).toEqual(["npm stage list durablehooks"]);
+    expect(run.frames.join("\n")).toContain("0.0.7  ○ older than latest");
+    expect(run.frames.join("\n")).toContain(
+      "publishing it would move latest back. Reject it with npm stage reject id-0.0.7.",
+    );
+  });
+
+  test("a newer version published elsewhere while the list was open stops the older one", async () => {
+    const run = await runStage(
+      {
+        staged: [stagedVersion("0.0.7")],
+        latest: "0.0.6",
+        latestLater: "0.0.8",
+      },
+      ["return", "return", "q"],
+    );
+
+    expect(run.calls).not.toContain("npm stage approve id-0.0.7");
+    expect(lastFrame(run.frames)).toContain(
+      "publishing it would move latest back",
+    );
+  });
+
+  test("once the newest is approved, the older ones cannot be, though npm still gives the old tag", async () => {
+    const run = await runStage(
+      {
+        staged: ["0.0.5", "0.0.7", "0.0.8"].map((v) => stagedVersion(v)),
+        latest: "0.0.6",
+      },
+      ["return", "return", "return", "return", "down", "return", "return", "q"],
+    );
+
+    expect(run.calls.filter((call) => call.includes("approve"))).toEqual([
+      "npm stage approve id-0.0.8",
+    ]);
+  });
+
   test("escape on the confirmation goes back without publishing", async () => {
     const run = await runStage({ staged: [stagedVersion("0.1.0")] }, [
       "return",
