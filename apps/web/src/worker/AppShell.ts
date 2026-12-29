@@ -8,11 +8,12 @@
  * stylesheet is the public site's too: `Head.ts` holds what both load.
  */
 import { HtmlServer } from "@effect/ui/html";
-import { Effect, Exit } from "effect";
+import { Effect } from "effect";
 import { launch } from "../app/Launch.ts";
 import { Opening } from "#ui/opening";
 import * as DevTools from "../DevTools.ts";
 import * as Head from "../Head.ts";
+import * as Kept from "./Kept.ts";
 import * as Security from "./Security.ts";
 import type { Reply } from "./Site.ts";
 
@@ -154,15 +155,13 @@ export const make = (
 };
 
 /**
- * Share a successful render for the lifetime of the isolate. Recover outside
- * the cache so a defect serves the browser-only shell for this request and
+ * Share a finished render for the lifetime of the isolate (`Kept.ts`).
+ * Recover outside what is kept so a defect serves the browser-only shell for this request and
  * the next request can try rendering again.
  */
 export const cached = (rendered: Effect.Effect<AppShell>, fallback: AppShell) =>
   Effect.gen(function* () {
-    const read = yield* Effect.cachedWithTTL(rendered, (exit) =>
-      Exit.isSuccess(exit) ? "Infinity" : 0,
-    );
+    const read = yield* Kept.make(rendered);
     return read.pipe(
       Effect.catchDefect(() =>
         Effect.as(

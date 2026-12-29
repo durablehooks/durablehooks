@@ -13,8 +13,14 @@ typeAware = true
 # shadcn's linter checks every class against the theme, and the local
 # plugin makes sure it can see them (see `apps/web/lint/plugin.js`).
 # The tests' rule keeps the integration and end-to-end layers off the clock
-# (`test/lint/plugin.js`).
-plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js", "./test/lint/plugin.js"]
+# (`test/lint/plugin.js`), and the Workers' keeps a request from waiting on
+# another's work (`scripts/lint/plugin.js`).
+plugins = [
+  "@shadcn/lint",
+  "./apps/web/lint/plugin.js",
+  "./test/lint/plugin.js",
+  "./scripts/lint/plugin.js",
+]
 
 [lint.rules]
 # A class names something the theme has: a colour, a size on the scale, a
@@ -59,6 +65,26 @@ plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js", "./test/lint/plugin.js"]
 [[lint.overrides]]
 files = ["apps/web/src/ui/**"]
 rules = { "shadcn/no-arbitrary-values" = "off" }
+
+# Code a Worker or an object runs, where requests share an isolate. The CLI
+# and what the browser runs have no other request to wait on.
+[[lint.overrides]]
+files = [
+  "apps/*/src/**",
+  "adapters/*/src/**",
+  "contexts/*/src/**",
+  "packages/*/src/**",
+]
+rules = { "workers/no-shared-work" = "error" }
+
+[[lint.overrides]]
+files = [
+  "apps/cli/src/**",
+  "apps/web/src/app/**",
+  "apps/web/src/admin/**",
+  "apps/web/src/ui/**",
+]
+rules = { "workers/no-shared-work" = "off" }
 
 # A test that boots the stack, or drives it from outside, waits for the
 # event that proves a thing happened, never for a time (`test/lint/plugin.js`).

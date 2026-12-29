@@ -11,8 +11,10 @@ Search this reference by subsystem or error. Paths start at the repository root.
   and a `Deferred` all make a second caller wait on the first's. Ingest's
   slug cache did this, and under a burst of webhooks most of them failed.
   Keep only finished answers, and let each request that misses do its own
-  work, as `CachedOperatorList.ts` does. `alchemy dev` and the tests do not
-  enforce this, so nothing local catches it: look for it in review.
+  work, as `CachedOperatorList.ts` and the web Worker's `Kept.ts` do.
+  `alchemy dev` and the tests do not enforce this. The
+  `workers/no-shared-work` lint refuses the caches; look for a shared
+  `Deferred` or fiber in review.
 - **Values lose their class across the Worker and object boundary.** Results,
   and any argument that is more than strings and bytes, are sent as the JSON
   form of their Schema (`Schema.toCodecJson`): `EnvironmentCore` and

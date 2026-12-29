@@ -10,10 +10,11 @@ import {
   Match,
   Number as Num,
   Option,
+  Order,
   Schema,
   SemVer,
 } from "effect";
-import type { PackageName, StagedVersion } from "./StagedVersion.ts";
+import type { DistTags, PackageName, StagedVersion } from "./StagedVersion.ts";
 
 /** The payload of a message or command that carries nothing. */
 type NoFields = Record<never, never>;
@@ -52,6 +53,8 @@ export interface Model {
   readonly packageName: PackageName;
   /** Newest version first, as `NpmStage.list` returns them. */
   readonly staged: ReadonlyArray<StagedVersion>;
+  /** What each dist-tag pointed at when the list was read. */
+  readonly tags: DistTags;
   /** The index of the highlighted version in `staged`. */
   readonly cursor: number;
   /** The version waiting for a second enter, on the confirmation screen. */
@@ -68,7 +71,10 @@ export type Msg = Data.TaggedEnum<{
   KeyPressed: { readonly key: Key };
   /** Time to check again on what npm is reviewing or publishing. */
   Tick: NoFields;
-  Loaded: { readonly staged: ReadonlyArray<StagedVersion> };
+  Loaded: {
+    readonly staged: ReadonlyArray<StagedVersion>;
+    readonly tags: DistTags;
+  };
   LoadFailed: { readonly reason: string };
   /** npm accepted the approval, and publishes the version. */
   Approved: { readonly staged: StagedVersion };
@@ -95,6 +101,7 @@ export const init = (packageName: PackageName): Step => [
   {
     packageName,
     staged: [],
+    tags: {},
     cursor: 0,
     confirming: Option.none(),
     loading: true,
@@ -106,16 +113,44 @@ export const init = (packageName: PackageName): Step => [
 ];
 
 /** Where a staged version stands, as far as publishing it goes. */
-export type Progress = "ready" | "reviewing" | "publishing" | "other";
+export type Progress = "ready" | "older" | "reviewing" | "publishing" | "other";
 
 const sameStage = (self: StagedVersion, that: StagedVersion) =>
   self.id === that.id;
+
+const isNewer = Order.isGreaterThan(SemVer.Order);
+
+/**
+ * The version published under a staged one's tag, when it is the newer of
+ * the two. npm moves the tag to whatever is approved last, so approving the
+ * older would give everyone who installs the tag a downgrade. What was
+ * approved here counts too, since npm's answer lags a publish.
+ */
+export const supersededBy = (
+  model: Model,
+  staged: StagedVersion,
+): Option.Option<SemVer.SemVer> =>
+  Arr.findFirst(
+    [
+      ...Option.toArray(Option.fromUndefinedOr(model.tags[staged.tag])),
+      ...[...model.publishing, ...model.published]
+        .filter((approved) => approved.tag === staged.tag)
+        .map((approved) => approved.version),
+    ],
+    (version) => isNewer(version, staged.version),
+  );
+
+/** Why an older version is not published, and what to do with it. */
+export const olderReason = (staged: StagedVersion): string =>
+  `${staged.spec} is older than what ${staged.tag} installs now, so publishing it would move ${staged.tag} back. Reject it with npm stage reject ${staged.id}.`;
 
 export const progressOf = (model: Model, staged: StagedVersion): Progress =>
   Arr.containsWith(sameStage)(model.publishing, staged)
     ? "publishing"
     : staged.isReady
-      ? "ready"
+      ? Option.isSome(supersededBy(model, staged))
+        ? "older"
+        : "ready"
       : staged.inReview
         ? "reviewing"
         : "other";
@@ -126,7 +161,10 @@ export const progressOf = (model: Model, staged: StagedVersion): Progress =>
  */
 export const awaitsNpm = (model: Model): boolean =>
   Arr.isReadonlyArrayNonEmpty(model.publishing) ||
-  model.staged.some((staged) => progressOf(model, staged) !== "ready");
+  model.staged.some((staged) => {
+    const progress = progressOf(model, staged);
+    return progress !== "ready" && progress !== "older";
+  });
 
 const refresh = (model: Model): Step => [
   { ...model, loading: true },
@@ -157,6 +195,16 @@ const select = (model: Model): Step =>
       Match.value(progressOf(model, staged)).pipe(
         Match.when("ready", () =>
           wait({ ...model, confirming: Option.some(staged) }),
+        ),
+        Match.when("older", () =>
+          wait(
+            withNotice(
+              model,
+              Notice.Info({
+                text: olderReason(staged),
+              }),
+            ),
+          ),
         ),
         Match.when("reviewing", () =>
           wait(
@@ -221,13 +269,18 @@ const onConfirmKey = (
   );
 
 /** The loaded list, settling which versions npm has published since. */
-const onLoaded = (model: Model, staged: ReadonlyArray<StagedVersion>): Step => {
+const onLoaded = (
+  model: Model,
+  staged: ReadonlyArray<StagedVersion>,
+  tags: DistTags,
+): Step => {
   // npm has published an approved version once it leaves the list.
   const done = Arr.differenceWith(sameStage)(model.publishing, staged);
   const publishing = Arr.intersectionWith(sameStage)(model.publishing, staged);
   const next: Model = {
     ...model,
     staged,
+    tags,
     loading: false,
     publishing,
     published: [...model.published, ...done],
@@ -254,7 +307,7 @@ export const update = (model: Model, msg: Msg): Step =>
       });
     },
     Tick: () => refresh(model),
-    Loaded: ({ staged }) => onLoaded(model, staged),
+    Loaded: ({ staged, tags }) => onLoaded(model, staged, tags),
     LoadFailed: ({ reason }) =>
       wait(
         withNotice(
@@ -311,6 +364,7 @@ const viewNotice = (notice: Option.Option<Notice>): Array<string> =>
 const viewProgress = (model: Model, staged: StagedVersion): string => {
   const [color, label] = Match.value(progressOf(model, staged)).pipe(
     Match.when("ready", () => [green, "● ready to publish"] as const),
+    Match.when("older", () => [yellow, `○ older than ${staged.tag}`] as const),
     Match.when("reviewing", () => [yellow, "◌ npm is reviewing"] as const),
     Match.when("publishing", () => [yellow, "◌ publishing"] as const),
     Match.when("other", () => [yellow, `◌ ${staged.status}`] as const),

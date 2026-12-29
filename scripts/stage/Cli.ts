@@ -9,6 +9,7 @@ import {
   FileSystem,
   Option,
   Queue,
+  Result,
   Schema,
   Terminal,
 } from "effect";
@@ -75,9 +76,12 @@ const runDashboard = Effect.fn("runDashboard")(function* (
   );
 
   const load = (model: Dashboard.Model) =>
-    npm.list(model.packageName).pipe(
+    Effect.all({
+      staged: npm.list(model.packageName),
+      tags: npm.tags(model.packageName),
+    }).pipe(
       Effect.match({
-        onSuccess: (staged) => Dashboard.Msg.Loaded({ staged }),
+        onSuccess: (loaded) => Dashboard.Msg.Loaded(loaded),
         onFailure: (error) =>
           Dashboard.Msg.LoadFailed({ reason: error[CliError.userMessage] }),
       }),
@@ -135,6 +139,23 @@ const session = Effect.fn("session")(function* () {
     }
     const { staged } = command;
     yield* Effect.sleep(terminalHandOff);
+    // The list may have been on screen a while, and someone else may have
+    // published a newer version since, so the tags are read again.
+    const tags = yield* Effect.result(npm.tags(model.packageName));
+    const refused = Result.match(tags, {
+      onFailure: (error) => Option.some(error[CliError.userMessage]),
+      onSuccess: (tags) =>
+        Option.map(Dashboard.supersededBy({ ...model, tags }, staged), () =>
+          Dashboard.olderReason(staged),
+        ),
+    });
+    if (Option.isSome(refused)) {
+      step = Dashboard.update(
+        model,
+        Dashboard.Msg.ApproveFailed({ reason: refused.value }),
+      );
+      continue;
+    }
     yield* Console.log(
       `Publishing ${staged.spec}. npm asks for two-factor authentication.`,
     );

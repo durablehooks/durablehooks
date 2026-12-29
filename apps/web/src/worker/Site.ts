@@ -20,10 +20,13 @@
  * one of those, or for anything else it has no page for, the site answers
  * with its 404 page.
  */
-import { Effect, type Option } from "effect";
+import type * as DocsKit from "@durablehooks/docs-kit/Manifest";
+import { Effect, type Option, References } from "effect";
+import * as DocsManifest from "../site/DocsManifest.ts";
 import type { Links } from "../site/Links.ts";
 import * as IndexNow from "../site/IndexNow.ts";
 import * as Render from "../site/Render.ts";
+import * as Kept from "./Kept.ts";
 import * as Security from "./Security.ts";
 
 export interface Reply {
@@ -258,8 +261,35 @@ export const render = (
   links: Links,
   origin?: Option.Option<string>,
   settings?: Render.Settings,
+  manifest?: DocsKit.Manifest,
 ): Effect.Effect<Site> =>
-  Effect.map(Render.render(links, origin, undefined, settings), make);
+  Effect.map(Render.render(links, origin, manifest, settings), make);
+
+/**
+ * The site, rendered by the first request that needs a page and kept for
+ * as long as the isolate lives.
+ *
+ * Requests that reach a new isolate together must not wait on each other's
+ * render (`Kept.ts`), and should not each render every page. The docs
+ * manifest is the one thing read from outside, so each request reads that
+ * first, and the render then runs without giving up the thread: on workerd
+ * the first request's is done before the next one looks, and is kept.
+ */
+export const kept = (
+  links: Links,
+  origin?: Option.Option<string>,
+  settings?: Render.Settings,
+): Effect.Effect<Effect.Effect<Site>> =>
+  Effect.gen(function* () {
+    const manifest = yield* Kept.make(DocsManifest.load);
+    const site = yield* Kept.make(
+      Effect.flatMap(manifest, (docs) => render(links, origin, settings, docs)),
+    );
+    // Around both: set on the render alone, workerd rendered once a request.
+    return Effect.andThen(manifest, site).pipe(
+      Effect.provideService(References.PreventSchedulerYield, true),
+    );
+  });
 
 /** Whether an `If-None-Match` header names this entity tag. */
 const matches = (header: string, etag: string): boolean =>

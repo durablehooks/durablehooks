@@ -21,16 +21,13 @@
  * the test writes to the local control database's file, setting a code's
  * expiry, or the last time an address was sent one, into the past.
  */
-import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import * as StageFiles from "../support/StageFiles.ts";
+import * as ControlDatabase from "../support/ControlDatabase.ts";
 import * as Authenticator from "./Authenticator.ts";
 import * as Mailbox from "./Mailbox.ts";
 import * as Lanes from "./Lanes.ts";
@@ -146,32 +143,7 @@ const wrong = (code: string) =>
 const inControlDatabase = (
   statement: string,
   ...values: Array<string | number>
-) => {
-  const names = StageFiles.remember(Test.defaultStage(), StageFiles.noNames());
-  let changed = 0;
-  for (const id of names.databases) {
-    const file = join(
-      StageFiles.alchemy,
-      "local",
-      "d1",
-      "cloudflare-runtime-D1DatabaseObject",
-      `${StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id)}.sqlite`,
-    );
-    if (!existsSync(file)) continue;
-    const db = new Database(file);
-    try {
-      changed += db.run(statement, values).changes;
-    } catch {
-      // The ledger, which has none of these tables.
-    } finally {
-      db.close();
-    }
-  }
-  if (changed === 0) {
-    throw new Error(`Nothing in the control database matched: ${statement}`);
-  }
-  return changed;
-};
+) => ControlDatabase.change(Test.defaultStage(), statement, ...values);
 
 /** Makes the code that confirms `email` expired, as if 10 minutes had gone. */
 const expireCode = (email: string) =>

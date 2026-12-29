@@ -31,6 +31,10 @@ export type PackageName = typeof PackageName.Type;
 export const DistTag = Schema.NonEmptyString.pipe(Schema.brand("DistTag"));
 export type DistTag = typeof DistTag.Type;
 
+/** The version each dist-tag of a package points at. */
+export const DistTags = Schema.Record(Schema.String, Schema.SemVerFromString);
+export type DistTags = typeof DistTags.Type;
+
 /** The SHA-1 of the package tarball. */
 export const Shasum = Schema.String.pipe(
   Schema.check(

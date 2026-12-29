@@ -245,6 +245,23 @@ describe("for crawlers", () => {
     expect(bodyOf(get("/robots.txt"))).toBe("User-agent: *\nDisallow: /app/\n");
   });
 
+  it("requests that reach a new isolate together all get their page, and later ones the same render", async () => {
+    const read = await Effect.runPromise(
+      Site.kept(Links.defaults, Option.some(origin)),
+    );
+    const together = await Promise.all(
+      Array.from({ length: 6 }, () => Effect.runPromise(read)),
+    );
+    for (const each of together) {
+      expect(each.respond({ method: "GET", path: "/pricing" }).status).toBe(
+        200,
+      );
+    }
+
+    const later = await Effect.runPromise(read);
+    expect(await Effect.runPromise(read)).toBe(later);
+  });
+
   it("the icon is cached for a week by the asset layer, where it is served", () => {
     // `/favicon.ico` is a static file, answered before the site is asked;
     // these are the rules the asset layer is given for it.

@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { runAttached } from "./runAttached.ts";
 import {
   newestFirst,
+  DistTags,
   type PackageName,
   type StageId,
   StagedVersion,
@@ -33,6 +34,9 @@ export class NpmError extends Schema.TaggedError<NpmError>()("NpmError", {
 /** What `npm stage list --json` prints. */
 const StageList = Schema.fromJsonString(Schema.Array(StagedVersion));
 
+/** What `npm view <package> dist-tags --json` prints. */
+const TagList = Schema.fromJsonString(DistTags);
+
 /** What `npm --json` prints to stdout when a command fails. */
 const NpmJsonFailure = Schema.fromJsonString(
   Schema.Struct({ error: Schema.Struct({ summary: Schema.String }) }),
@@ -45,6 +49,8 @@ export class NpmStage extends Context.Service<
     list(
       packageName: PackageName,
     ): Effect.Effect<ReadonlyArray<StagedVersion>, NpmError>;
+    /** The version each dist-tag of `packageName` points at now. */
+    tags(packageName: PackageName): Effect.Effect<DistTags, NpmError>;
     /** Publishes a staged version. npm asks for two-factor authentication. */
     approve(id: StageId): Effect.Effect<void, NpmError>;
   }
@@ -102,6 +108,32 @@ export class NpmStage extends Context.Service<
         return Arr.sort(staged, newestFirst);
       });
 
+      const tags = Effect.fn("NpmStage.tags")(function* (
+        packageName: PackageName,
+      ) {
+        // npm would otherwise answer from its cache, minutes after a publish.
+        const args = [
+          "view",
+          packageName,
+          "dist-tags",
+          "--json",
+          "--prefer-online",
+        ];
+        return yield* capture(args).pipe(
+          Effect.flatMap((stdout) =>
+            Schema.decodeUnknownEffect(TagList)(stdout).pipe(
+              Effect.mapError(
+                (issue) =>
+                  new NpmError({
+                    args,
+                    reason: `unexpected output: ${issue.message}`,
+                  }),
+              ),
+            ),
+          ),
+        );
+      });
+
       // Approving stops for two-factor authentication in the browser, so npm
       // runs on this terminal.
       const approve = Effect.fn("NpmStage.approve")(function* (id: StageId) {
@@ -111,7 +143,7 @@ export class NpmStage extends Context.Service<
         );
       });
 
-      return NpmStage.of({ list, approve });
+      return NpmStage.of({ list, tags, approve });
     }),
   );
 }

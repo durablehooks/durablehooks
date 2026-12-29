@@ -29,11 +29,8 @@
  * is ever refused there: `usage.test.ts` sends webhooks past this
  * allowance and the plan's own.
  */
-import { Database } from "bun:sqlite";
 import { afterAll, expect } from "bun:test";
 import { createHmac } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { SourceName } from "@durablehooks/routing/domain/Names";
@@ -42,7 +39,7 @@ import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import * as StageFiles from "../support/StageFiles.ts";
+import * as ControlDatabase from "../support/ControlDatabase.ts";
 import * as Lanes from "./Lanes.ts";
 import * as Mailbox from "./Mailbox.ts";
 import * as Stack from "./Stack.ts";
@@ -248,32 +245,7 @@ const outcome = <A, E extends { readonly _tag: string }, R>(
 const inControlDatabase = (
   statement: string,
   ...values: Array<string | number>
-) => {
-  const names = StageFiles.remember(Test.defaultStage(), StageFiles.noNames());
-  let changed = 0;
-  for (const id of names.databases) {
-    const file = join(
-      StageFiles.alchemy,
-      "local",
-      "d1",
-      "cloudflare-runtime-D1DatabaseObject",
-      `${StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id)}.sqlite`,
-    );
-    if (!existsSync(file)) continue;
-    const db = new Database(file);
-    try {
-      changed += db.run(statement, values).changes;
-    } catch {
-      // The ledger, which has no such table.
-    } finally {
-      db.close();
-    }
-  }
-  if (changed === 0) {
-    throw new Error(`Nothing in the control database matched: ${statement}`);
-  }
-  return changed;
-};
+) => ControlDatabase.change(Test.defaultStage(), statement, ...values);
 
 /** A webhook to an environment's address, as a sender posts it. */
 const webhook = (slug: string) =>

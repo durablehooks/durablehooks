@@ -4,7 +4,7 @@ import type { ChildProcess } from "effect/process";
 import { ChildProcessSpawner } from "effect/process";
 import { NpmStage } from "../NpmStage.ts";
 import { PackageName, StageId } from "../StagedVersion.ts";
-import { npmJson } from "./TestEnvironment.ts";
+import { latestIs, npmJson } from "./TestEnvironment.ts";
 
 const packageName = PackageName.make("durablehooks");
 const stageId = StageId.make("0b1537e6-a624-40d9-85f5-bbfa4771cdf5");
@@ -105,6 +105,18 @@ describe("NpmStage", () => {
       "durablehooks@0.9.1",
       "durablehooks@0.2.0",
     ]);
+  });
+
+  test("tags asks npm afresh what each dist-tag points at", async () => {
+    const { result, spawned } = await withNpm(
+      { stdout: JSON.stringify({ latest: "0.0.8" }) },
+      (npm) => npm.tags(packageName),
+    );
+
+    expect(spawned.map((s) => s.command)).toEqual([
+      "npm view durablehooks dist-tags --json --prefer-online",
+    ]);
+    expect(Result.getOrThrow(result)).toEqual(latestIs("0.0.8"));
   });
 
   test("a failure carries the summary npm prints as JSON", async () => {
