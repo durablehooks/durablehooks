@@ -84,6 +84,52 @@ describe("bun stage", () => {
     );
   });
 
+  test("an approved release asks for latest to follow, once", async () => {
+    const run = await runStage(
+      { staged: [stagedVersion("0.0.9", "staged", "next")], publishLists: 2 },
+      ["return", "return", Duration.minutes(1), "q"],
+    );
+
+    expect(run.frames.join("\n")).toContain("points latest at it");
+    expect(run.calls.slice(0, 3)).toEqual([
+      "npm stage list durablehooks",
+      "npm stage approve id-0.0.9",
+      "promote 0.0.9",
+    ]);
+    expect(run.calls.filter((call) => call.startsWith("promote"))).toHaveLength(
+      1,
+    );
+    expect(run.output).toContain(
+      "Asked Release dh to point latest at durablehooks@0.0.9",
+    );
+  });
+
+  test("says how to ask again when asking for latest failed", async () => {
+    const run = await runStage(
+      {
+        staged: [stagedVersion("0.0.9", "staged", "next")],
+        promotionFails: "gh: not signed in",
+      },
+      ["return", "return", "q"],
+    );
+
+    expect(run.output).toContain("Published durablehooks@0.0.9");
+    expect(run.output).toContain("gh: not signed in");
+    expect(run.output).toContain("run gh workflow run");
+  });
+
+  test("a failed approval does not ask for latest", async () => {
+    const run = await runStage(
+      {
+        staged: [stagedVersion("0.0.9", "staged", "next")],
+        approveFails: "409 Conflict",
+      },
+      ["return", "return", "q"],
+    );
+
+    expect(run.calls).not.toContain("promote 0.0.9");
+  });
+
   test("publishes the version the cursor is on", async () => {
     const run = await runStage(
       { staged: [stagedVersion("0.1.0"), stagedVersion("0.2.0")] },

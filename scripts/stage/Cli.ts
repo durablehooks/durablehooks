@@ -16,6 +16,7 @@ import {
 import { CliError, Command } from "effect/cli";
 import * as Dashboard from "./Dashboard.ts";
 import { NpmStage } from "./NpmStage.ts";
+import { Promotion } from "./Promotion.ts";
 import { PackageName } from "./StagedVersion.ts";
 
 const PackageJson = Schema.fromJsonString(Schema.Struct({ name: PackageName }));
@@ -123,6 +124,9 @@ const runDashboard = Effect.fn("runDashboard")(function* (
 
 const session = Effect.fn("session")(function* () {
   const npm = yield* NpmStage;
+  const promotion = yield* Promotion;
+  /** What to say about `latest` once the dashboard is gone. */
+  const promotions: Array<string> = [];
   let step = Dashboard.init(yield* readPackageName);
   while (true) {
     const [model, command] = yield* runDashboard(step);
@@ -135,6 +139,7 @@ const session = Effect.fn("session")(function* () {
           `npm is still publishing ${staged.spec}. It appears at ${staged.url} once done.`,
         );
       }
+      for (const line of promotions) yield* Console.log(line);
       return;
     }
     const { staged } = command;
@@ -169,6 +174,18 @@ const session = Effect.fn("session")(function* () {
           }),
       }),
     );
+    if (result._tag === "Approved" && staged.tag === "next") {
+      promotions.push(
+        yield* promotion.request(staged.version).pipe(
+          Effect.match({
+            onSuccess: () =>
+              `Asked Release dh to point latest at ${staged.spec}. It fails if it cannot: ${Promotion.runs}`,
+            onFailure: ({ command, reason }) =>
+              `Could not ask Release dh to point latest at ${staged.spec} (${reason}). Its schedule will, or run ${command}`,
+          }),
+        ),
+      );
+    }
     step = Dashboard.update(model, result);
   }
 });

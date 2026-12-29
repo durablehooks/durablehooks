@@ -14,12 +14,14 @@ import {
   Queue,
   Array as Arr,
   Schema,
+  SemVer,
   Stdio,
   Terminal,
 } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { TestConsole } from "effect/testing";
 import { NpmError, NpmStage } from "../NpmStage.ts";
+import { Promotion, PromotionError } from "../Promotion.ts";
 import {
   DistTags,
   newestFirst,
@@ -32,11 +34,15 @@ import {
 export const packageName = PackageName.make("durablehooks");
 
 /** A staged version as `npm stage list --json` prints it. */
-export const npmJson = (version: string, status = "staged") => ({
+export const npmJson = (
+  version: string,
+  status = "staged",
+  tag = "latest",
+) => ({
   id: `id-${version}`,
   packageName,
   version,
-  tag: "latest",
+  tag,
   createdAt: "2026-11-26T14:41:51.008Z",
   actor: "GitHub Actions",
   actorType: "trusted automation",
@@ -49,8 +55,9 @@ export const npmJson = (version: string, status = "staged") => ({
 export const stagedVersion = (
   version: string,
   status = "staged",
+  tag = "latest",
 ): StagedVersion =>
-  Schema.decodeUnknownSync(StagedVersion)(npmJson(version, status));
+  Schema.decodeUnknownSync(StagedVersion)(npmJson(version, status, tag));
 
 export interface FakeNpmOptions {
   readonly staged: ReadonlyArray<StagedVersion>;
@@ -69,6 +76,8 @@ export interface FakeNpmOptions {
    * as when npm takes a while to publish.
    */
   readonly publishLists?: number;
+  /** Makes asking for a promotion fail with this reason. */
+  readonly promotionFails?: string;
 }
 
 /** The dist-tags npm answers with when `latest` is this version. */
@@ -88,7 +97,24 @@ export const fakeNpm = (options: FakeNpmOptions) => {
   /** Approved versions, by id, and how many more lists still show them. */
   const publishing = new Map<StageId, number>();
 
-  const layer = Layer.succeed(
+  const promotion = Layer.succeed(
+    Promotion,
+    Promotion.of({
+      request: (version) =>
+        Effect.suspend(() => {
+          calls.push(`promote ${SemVer.format(version)}`);
+          return options.promotionFails === undefined
+            ? Effect.void
+            : Effect.fail(
+                new PromotionError({
+                  command: "gh workflow run",
+                  reason: options.promotionFails,
+                }),
+              );
+        }),
+    }),
+  );
+  const stage = Layer.succeed(
     NpmStage,
     NpmStage.of({
       list: (name) =>
@@ -158,7 +184,7 @@ export const fakeNpm = (options: FakeNpmOptions) => {
     }),
   );
 
-  return { calls, layer };
+  return { calls, layer: Layer.merge(stage, promotion) };
 };
 
 /** A key to press, by name ("down", "return", "q"), or a pause. */

@@ -6,6 +6,7 @@ import { Effect, Layer, Terminal } from "effect";
 import { Command } from "effect/cli";
 import { stage } from "./Cli.ts";
 import { NpmStage } from "./NpmStage.ts";
+import { Promotion } from "./Promotion.ts";
 
 /**
  * Only ctrl-c and ctrl-d end the input. The default terminal also ends it on
@@ -18,7 +19,7 @@ const TerminalLayer = Layer.effect(
   ),
 );
 
-const MainLayer = NpmStage.layer.pipe(
+const MainLayer = Layer.merge(NpmStage.layer, Promotion.layer).pipe(
   Layer.provideMerge(Layer.merge(BunServices.layer, TerminalLayer)),
 );
 
