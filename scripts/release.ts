@@ -34,7 +34,9 @@ if (process.env.NPM_PUBLISH !== "true") {
     console.log(`${tag} is already staged. Approve it with bun stage.`);
   } else {
     await $`bun run build:dh`;
-    await $`npm stage publish . --access public`.cwd(directory);
+    // Approval moves the staged tag, whatever the order, so never `latest`:
+    // only the promote job moves that (scripts/promote.ts).
+    await $`npm stage publish . --access public --tag next`.cwd(directory);
     await $`gh release create ${tag} --title ${tag} --generate-notes --target ${GITHUB_SHA}`;
     console.log(`Staged durablehooks@${version}. Approve it with bun stage.`);
   }

@@ -516,7 +516,8 @@ t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
 scripts/       sync-repos.ts, release.ts (stages dh and marks the version
                with a GitHub release and tag dh-v<version>), stage/ (bun
-               stage, where a maintainer approves it with npm and 2FA)
+               stage, where a maintainer approves it with npm and 2FA),
+               promote.ts (which version npm's latest should be)
 patches/       bun patches of Alchemy (`patchedDependencies` in
                `package.json`), each keyed to the exact version the catalog
                pins, so a new Alchemy needs each made again with

@@ -424,7 +424,9 @@ const viewConfirm = (staged: StagedVersion): Array<string> => [
     onSome: (shasum) => [`  shasum   ${shasum}`],
   }),
   "",
-  `  Everyone who installs ${staged.packageName}@${staged.tag} gets this version.`,
+  staged.tag === "next"
+    ? "  Release dh then checks it on npm and points latest at it."
+    : `  Everyone who installs ${staged.packageName}@${staged.tag} gets this version.`,
   "  npm asks for two-factor authentication next.",
   "",
   dim("enter publish · esc back"),

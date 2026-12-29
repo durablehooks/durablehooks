@@ -1,24 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Layer, Redacted, Result, Sink, Stream } from "effect";
-import type { ChildProcess } from "effect/process";
-import { ChildProcessSpawner } from "effect/process";
+import { Effect, Layer, Result } from "effect";
 import { NpmStage } from "../NpmStage.ts";
 import { PackageName, StageId } from "../StagedVersion.ts";
 import { latestIs, npmJson } from "./TestEnvironment.ts";
+import { fakeSpawner, type Reply } from "./FakeSpawner.ts";
 
 const packageName = PackageName.make("durablehooks");
 const stageId = StageId.make("0b1537e6-a624-40d9-85f5-bbfa4771cdf5");
-
-interface Reply {
-  readonly stdout?: string;
-  readonly stderr?: string;
-  readonly exitCode?: number;
-}
-
-interface Spawned {
-  readonly command: string;
-  readonly options: ChildProcess.CommandOptions;
-}
 
 /**
  * Runs `use` against `NpmStage.layer` over a spawner that answers every
@@ -28,46 +16,10 @@ const withNpm = <A, E>(
   reply: Reply,
   use: (npm: NpmStage["Service"]) => Effect.Effect<A, E>,
 ) => {
-  const spawned: Array<Spawned> = [];
-  const bytes = (text = "") => Stream.make(new TextEncoder().encode(text));
-  const spawner = ChildProcessSpawner.make((command) =>
-    Effect.sync(() => {
-      if (command._tag !== "StandardCommand") {
-        throw new Error("expected a single command");
-      }
-      const args = command.args.map((arg) =>
-        Redacted.isRedacted(arg) ? Redacted.value(arg) : arg,
-      );
-      spawned.push({
-        command: [command.command, ...args].join(" "),
-        options: command.options,
-      });
-      const code = ChildProcessSpawner.ExitCode(reply.exitCode ?? 0);
-      return ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(code),
-        exitStatus: Effect.succeed({ _tag: "Exited", code }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        stdin: Sink.drain,
-        stdout: bytes(reply.stdout),
-        stderr: bytes(reply.stderr),
-        all: Stream.concat(bytes(reply.stdout), bytes(reply.stderr)),
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-        unref: Effect.succeed(Effect.void),
-      });
-    }),
-  );
+  const { layer, spawned } = fakeSpawner(reply);
   return NpmStage.use(use).pipe(
     Effect.result,
-    Effect.provide(
-      NpmStage.layer.pipe(
-        Layer.provide(
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
-    ),
+    Effect.provide(NpmStage.layer.pipe(Layer.provide(layer))),
     Effect.map((result) => ({ result, spawned })),
     Effect.runPromise,
   );

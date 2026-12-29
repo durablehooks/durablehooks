@@ -1,5 +1,7 @@
 # Changesets writes a pull request for dh. With no changeset left, stage
-# the version on main. Only a maintainer can publish it (bun stage).
+# the version on main. Only a maintainer can publish it (bun stage), under
+# the tag `next`. The promote jobs alone move `latest`, to the newest version
+# on npm that is not deprecated, after installing it from npm and running it.
 name: Release dh
 
 on:
@@ -13,9 +15,19 @@ on:
         description: Stage if enabled and there are no pending changesets
         type: boolean
         default: false
+      promote:
+        description: A version just approved, to point latest at (bun stage sends it)
+        type: string
+        default: ""
+  # Puts latest right when nothing asked for it: a version approved on
+  # npmjs.com, a deprecated one, or a tag moved by hand.
+  schedule:
+    - cron: "11,41 * * * *"
 
+# A waiting run is replaced by the next in its group, so a promotion must
+# not wait in the group of a push that has a version to stage.
 concurrency:
-  group: release-dh
+  group: ${{ (github.event_name == 'schedule' || inputs.promote) && 'promote-dh' || 'release-dh' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -24,7 +36,7 @@ cache-mode: none
 
 jobs:
   version:
-    if: github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main'
+    if: github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main' && github.event_name != 'schedule' && !inputs.promote
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -63,7 +75,7 @@ jobs:
     environment: npm
     permissions:
       contents: write # the release and its tag
-      id-token: write # npm trusts this job to stage only
+      id-token: write # npm trusts this workflow to stage and to move tags
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,3 +98,68 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NPM_PUBLISH: ${{ needs.version.outputs.pending == 'false' && vars.NPM_PUBLISH || 'false' }}
+
+  # Runs what npm serves, so npm must not trust this job: no id-token.
+  candidate:
+    if: github.repository == 'durablehooks/durablehooks' && github.ref == 'refs/heads/main' && (inputs.promote || (github.event_name == 'schedule' && vars.NPM_PUBLISH == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20 # npm has ten to list the version
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      # Someone is waiting on this one, so say so instead of skipping it.
+      - if: vars.NPM_PUBLISH != 'true'
+        run: |
+          echo "::error::NPM_PUBLISH is off, so latest stays where it is."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
+      - id: decide
+        run: bun scripts/promote.ts
+        env:
+          PROMOTE_VERSION: ${{ inputs.promote }}
+      - if: steps.decide.outputs.version
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.18.0
+          package-manager-cache: false
+      # By its address: npm's CDN can keep the package's list of versions
+      # from before this one for five minutes.
+      - name: Install it from npm and run it
+        if: steps.decide.outputs.version
+        working-directory: ${{ runner.temp }}
+        run: |
+          answer="$(npm exec --yes --package="https://registry.npmjs.org/durablehooks/-/durablehooks-$VERSION.tgz" -- dh --version)"
+          echo "$answer"
+          grep -qwF "v$VERSION" <<< "$answer"
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+
+  promote:
+    needs: candidate
+    if: needs.candidate.outputs.version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: npm
+    permissions:
+      id-token: write # npm trusts this workflow to stage and to move tags
+    steps:
+      # Re-running only this job would use a decision from the earlier
+      # attempt, which can be older than what latest is by now.
+      - if: needs.candidate.outputs.attempt != github.run_attempt
+        run: |
+          echo "::error::Re-run all jobs, so the version is decided again."
+          exit 1
+      # npm moves tags for a trusted workflow from 11.21.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: npm dist-tag add "durablehooks@$VERSION" latest
+        env:
+          VERSION: ${{ needs.candidate.outputs.version }}

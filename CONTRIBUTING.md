@@ -707,17 +707,28 @@ and stay at `0.0.x` while we promise no compatibility.
 2. With no changesets left, Release dh tests the package on Node 22.18.
    Unless the repository variable `NPM_PUBLISH` is `true`, it builds and
    shows a dry run. Otherwise it skips a version already on npm or with a
-   GitHub release, stages a new one and marks it with a GitHub release
-   and tag `dh-v<version>`. The workflow can only stage.
+   GitHub release, stages a new one under the npm tag `next` and marks it
+   with a GitHub release and tag `dh-v<version>`. The workflow cannot
+   publish.
 3. From the repository root, signed in to npm, run `bun stage`. Pick the
    version, check who staged it and press Enter twice. npm asks for
    two-factor authentication. Only after approval can anyone install it.
-   npm points `latest` at whatever was approved last, so `bun stage`
-   refuses a version older than the published one. Reject those. If
-   `latest` is ever behind, run
-   `npm dist-tag add durablehooks@<version> latest`.
+   Approving moves only `next`.
+4. `bun stage` then asks Release dh to promote the version. It waits for
+   npm to list it, installs it from npm, runs it, and points `latest` at
+   it. `latest` is always the newest `0.0.x` on npm that is not deprecated,
+   whatever order versions were approved in. A schedule applies the same
+   rule, so approving on npmjs.com works too, only later. GitHub stops
+   schedules after 60 days without activity in the repository. Nobody moves
+   `latest` by hand: the next run would put it back.
 
-To stop staging, run `gh variable delete NPM_PUBLISH`. To reject a version,
+To take back a published version, deprecate it with
+`npm deprecate durablehooks@<version> "<why>"` and run
+`gh workflow run release-dh.yml --ref main -f promote=<version>`. `latest`
+goes back to the newest version that is left. The run prints the version it
+chose. If a promotion fails, re-run all its jobs, not only the failed one.
+
+To stop staging and promoting, run `gh variable delete NPM_PUBLISH`. To reject a version,
 stop staging first, find its ID with `npm stage list durablehooks`, run
 `npm stage reject <stage-id>` and delete the GitHub release and its tag.
 Put the fix on `main` before turning staging back on. If staging succeeded
@@ -758,8 +769,9 @@ Use Node 22.14 or later with npm 11.15 or later for
    authentication and disallow tokens. Add a GitHub Actions
    [trusted publisher](https://docs.npmjs.com/trusted-publishers) for
    `durablehooks/durablehooks`, workflow `release-dh.yml`, environment
-   `npm`. Allow staging only. Leave direct publishing off. The equivalent
-   commands for both settings are
+   `npm`. Allow staging, and turn on **Allow npm dist-tag**, which the
+   promotion needs and npm leaves off. Leave direct publishing off. The
+   tag setting is only on npmjs.com. The commands for the rest are
 
    ```bash
    npm access set mfa=publish durablehooks
